@@ -1,0 +1,65 @@
+From 9a195fe6875eefc4eae3d1a5386af8eab89e1d6b Mon Sep 17 00:00:00 2001
+From: StanleyChanH <34874348+StanleyChanH@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 11:21:01 +0800
+Subject: [PATCH 2/2] Run the launcher ahead of Xiaozhi
+
+main.cc calls Launcher::Run() before Application is created; it returns only
+once "Xiaozhi AI" is picked in the launcher menu.
+
+With LAUNCHER_KEEP_FIRMWARE the automatic OTA upgrade is skipped, because the
+official firmware of the same board would replace the launcher. The version
+check itself stays.
+---
+ main/application.cc | 6 ++++++
+ main/main.cc        | 7 +++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/main/application.cc b/main/application.cc
+index 300a36c..69ada20 100644
+--- a/main/application.cc
++++ b/main/application.cc
+@@ -530,10 +530,16 @@ void Application::CheckNewVersion() {
+         retry_delay = 10;  // Reset retry delay
+ 
+         if (ota_->HasNewVersion()) {
++#if CONFIG_LAUNCHER_KEEP_FIRMWARE
++            // An upgrade would replace the launcher firmware with the official build.
++            ESP_LOGW(TAG, "Firmware version %s is available; automatic upgrade is disabled",
++                     ota_->GetFirmwareVersion().c_str());
++#else
+             if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
+                 return;  // This line will never be reached after reboot
+             }
+             // If upgrade failed, continue to normal operation
++#endif
+         }
+ 
+         // No new version, mark the current version as valid
+diff --git a/main/main.cc b/main/main.cc
+index f7e8bc3..f6d5a49 100755
+--- a/main/main.cc
++++ b/main/main.cc
+@@ -8,6 +8,7 @@
+ #include <freertos/task.h>
+ 
+ #include "application.h"
++#include "launcher.h"
+ 
+ #define TAG "main"
+ 
+@@ -22,6 +23,12 @@ extern "C" void app_main(void)
+     }
+     ESP_ERROR_CHECK(ret);
+ 
++#if CONFIG_LAUNCHER_ENABLE
++    // Offer the launcher menu first; it returns once Xiaozhi is selected (or at once
++    // when the board has no LVGL display). The board is created on first use here.
++    Launcher::GetInstance().Run();
++#endif
++
+     // Initialize and run the application
+     auto& app = Application::GetInstance();
+     app.Initialize();
+-- 
+2.52.0.windows.1
+

@@ -1,0 +1,160 @@
+# xiaozhi-lichuang-s3-launcher
+
+[![Build firmware](https://github.com/StanleyChanH/xiaozhi-lichuang-s3-launcher/actions/workflows/build.yml/badge.svg)](https://github.com/StanleyChanH/xiaozhi-lichuang-s3-launcher/actions/workflows/build.yml)
+
+立创·实战派 ESP32-S3 的开机启动器，后面接着 [小智 AI](https://github.com/78/xiaozhi-esp32)。
+
+开机先进入「实战派启动器」：只有选中「小智 AI」才启动小智；其余 10 个入口是用来演示板载硬件的小功能，随时可以退回选择界面。
+
+<img src="docs/screenshots/menu.jpg" alt="启动器菜单" width="320">
+
+- **只适配立创·实战派 ESP32-S3**（小智里的板型 `lckfb/szpi-esp32s3`）。
+- **不是小智的 fork**。仓库里只有启动器，以及把它接到小智上的两个补丁；小智源码不在这里。
+- **CI 自动跟进小智的新版本**：每天检查一次，有新版本就套上启动器重新编译并发布固件，见[小智版本同步](#小智版本同步)。
+
+## 功能
+
+| 序号 | 名称 | 演示的硬件 | 操作 |
+| --- | --- | --- | --- |
+| 1 | 小智 AI | Wi-Fi、麦克风、喇叭 | 选中后启动小智 |
+| 2 | 系统信息 | 屏幕 | 芯片、内存、固件版本，以及触摸、摄像头、音频、姿态传感器的自检；BOOT 短按或 `r` 刷新，列表可滑动 |
+| 3 | 触摸画板 | FT6336 电容触摸屏 | 手指画画；「清屏」「颜色」按钮 |
+| 4 | 背光显示 | PWM 背光（GPIO42）、屏幕 | 滑条调亮度（退出后恢复原值）；「测试图」或点画面切换彩条 / 灰阶 / 纯白 / 纯黑 |
+| 5 | 相机 | GC2145 摄像头 | 实时取景（约 15 帧/秒）；点画面或「定格」暂停；「滤镜」切换镜像 / 灰度 / 负片 |
+| 6 | 录音机 | ES7210 双麦克风、ES8311 + 喇叭 | 「录音」或 BOOT 短按录 5 秒，自动回放，显示两路实时电平 |
+| 7 | 频谱分析 | 麦克风 | 对着说话或唱歌，显示 32 段频谱、峰值频率和声级 |
+| 8 | 音调播放 | 喇叭 | BOOT 短按切换 单音 / 扫频 / 小星星；「+」「−」换音；滑条调音量 |
+| 9 | 姿态传感器 | QMI8658 六轴 IMU | 倾斜、摇晃开发板（加速度、角速度、倾角、温度、水平滚球）；BOOT 短按重新校准 |
+| 10 | TF 卡 | microSD 卡槽（SDMMC） | 插卡后自动挂载；列表可上下滑动；「读写测试」测速度并留下一个 `launcher_test.txt` |
+| 11 | Wi-Fi 扫描 | ESP32-S3 Wi-Fi | 进入后自动扫描，按信号强度排序；BOOT 短按重扫；黄色为开放网络 |
+
+<img src="docs/screenshots/apps.jpg" alt="触摸画板、录音机、频谱分析、音调播放、姿态传感器、背光显示" width="976">
+
+进入 Wi-Fi 扫描后再启动小智，联网不受影响：每次扫描结束都会完全卸载 Wi-Fi 驱动，小智启动时重新初始化。
+
+## 操作方式
+
+| 操作 | 触摸屏 | BOOT 键 | 串口控制台 |
+| --- | --- | --- | --- |
+| 选择功能 | 点磁贴 | 短按移动高亮，**长按 1.5 秒**确认 | 输入序号（10 以上连着输两位），或 `h/j/k/l` 移动后回车 |
+| 功能内的主操作 | 点屏幕上的按钮 | 短按 | `b`（模拟短按） |
+| 退出功能 | 点左上角「返回」 | **长按 1.5 秒** | `q` 或 `B`（模拟长按） |
+| 截图 | — | — | `s`，屏幕画面以 base64 JPEG 输出 |
+| 从小智回到启动器 | 按 **RESET** 键重启 | — | `q` |
+
+串口控制台的波特率是 115200。小智运行期间按 RESET 键或串口 `q` 回到启动器，NVS 里的设置不受影响。
+
+## 下载和烧录
+
+固件在 [Releases](https://github.com/StanleyChanH/xiaozhi-lichuang-s3-launcher/releases) 页面，每个版本一个压缩包 `xiaozhi-<小智版本>_lichuang-dev.zip`，解压后是 `firmware` 目录：
+
+| 文件 | 烧录地址 | 说明 |
+| --- | --- | --- |
+| `xiaozhi.bin` | 0x20000 | 应用程序（约 3 MB） |
+| `bootloader.bin` | 0x0 | 与官方固件相同，一般不用重烧 |
+| `partition-table.bin` | 0x8000 | 与官方固件相同 |
+| `ota_data_initial.bin` | 0xd000 | 让 bootloader 从 ota_0 分区启动 |
+| `generated_assets.bin` | 0x800000 | 语音提示音等资源 |
+| `merged-binary.bin` | 0x0 | 以上文件合并成一个。**写到 0x0 会连带擦掉 0x9000 处的 NVS（Wi-Fi 配置等）** |
+
+从官方固件换过来，只更新应用程序即可，Wi-Fi 配置会保留（`COM4` 换成你的端口）：
+
+```
+esptool --chip esp32s3 --port COM4 --baud 921600 write-flash 0x20000 firmware/xiaozhi.bin 0xd000 firmware/ota_data_initial.bin
+```
+
+全部烧写（bootloader、分区表、应用程序、资源，同样保留 NVS）：
+
+```
+cd firmware
+esptool --chip esp32s3 --port COM4 --baud 921600 write-flash @flash_args
+```
+
+`esptool` 来自 `pip install esptool`，或者任意一个 ESP-IDF 命令行窗口。烧完自动复位。
+
+想回到官方原版固件，刷小智官方 Release 里的 `merged-binary.bin`（地址 0x0，会清 NVS，需要重新配网）。
+
+## 本地编译
+
+1. 安装 ESP-IDF。小智 v2.6.0 的官方固件和 CI 用的是 v6.1（镜像 `espressif/idf:release-v6.1`），见 [`upstream.conf`](upstream.conf) 里的 `IDF_IMAGE`。
+2. 克隆本仓库，把 `tools\idf_env.example.cmd` 复制成 `tools\idf_env.cmd`（不入库），填上你的 ESP-IDF 路径。在「ESP-IDF Command Prompt」里运行则不需要这一步。
+3. 编译：
+
+```
+tools\build.cmd
+```
+
+固件输出到 `firmware\`。Linux / macOS 在 ESP-IDF 环境里运行 `python tools/build.py`。
+
+编译时小智源码放在工作目录里（默认是本仓库旁边的 `xiaozhi-esp32`，可以用环境变量 `XIAOZHI_SRC` 或 `--src` 改），第一次自动克隆，然后套上补丁和启动器。**这个路径不能带中文等非 ASCII 字符**，xtensa 工具链处理不了。
+
+编译命令和小智官方 CI 的是同一条：
+
+```
+python scripts/build.py lckfb/szpi-esp32s3 --name lichuang-dev --language zh-CN
+```
+
+板型名保持 `lichuang-dev`，小智服务器照常识别这台设备。
+
+## 改代码
+
+小智源码不在仓库里，启动器分成两部分放：
+
+| 目录 | 内容 | 怎么改 |
+| --- | --- | --- |
+| `overlay/` | 小智里**新增**的文件，就是启动器本体（`main/launcher/`） | 直接改 |
+| `patches/` | 对小智**原有**文件的改动（启动入口、关闭自动升级、板级支持） | 在工作目录里改，再导出成补丁 |
+
+`python tools/source.py prepare` 把这两部分套到工作目录的小智源码上：先 `git am` 打补丁，再把 `overlay/` 拷进去。之后在工作目录里编译、调试。
+
+改完了导回仓库：
+
+```
+python tools/source.py export
+```
+
+`export` 把 `overlay/` 目录里的改动拷回仓库；对补丁涉及的文件，要先在工作目录里提交（`git commit -a`），`export` 再把这些提交重新生成为 `patches/`。工作目录里有没导出的修改时，`prepare` 会拒绝执行，免得覆盖掉。
+
+改了界面上的文字要重新生成字库（脚本会自动收集 `main/launcher` 里用到的汉字）：在工作目录里运行 `python scripts/launcher/gen_fonts.py`，然后 `export`。
+
+## 小智版本同步
+
+[`upstream.conf`](upstream.conf) 记录当前基于的小智版本（`XIAOZHI_TAG`、`XIAOZHI_COMMIT`）和 CI 用的 IDF 镜像。
+
+[`.github/workflows/sync.yml`](.github/workflows/sync.yml) 每天 UTC 02:23（北京时间 10:23）运行一次：
+
+1. 查小智的最新 Release，和 `upstream.conf` 里的版本比较。一样就结束，不花编译时间。
+2. 有新版本：把补丁套到新版本上（`git am -3`，三方合并），拷入 `overlay/`，用小智官方 CI 在那个版本使用的 IDF 镜像编译。
+3. **编译通过**：把新的版本号提交到 `main`，打 tag `v<小智版本>-launcher.<序号>`，发布带固件的 Release，并关闭之前同步失败的 Issue。全程不需要人工操作。
+4. **补丁冲突或编译失败**：开一个带 `xiaozhi-sync` 标签的 Issue，写明处理步骤。按步骤解决并推送后，在 Actions 里手动运行一次 **Sync Xiaozhi version** 工作流来发布固件。
+
+也可以手动运行这个工作流：Actions → Sync Xiaozhi version → Run workflow。可以指定一个小智 tag 来试编译；不勾选 `publish` 就只编译、发布为构建产物。
+
+推送和 Pull Request 会运行 [`.github/workflows/build.yml`](.github/workflows/build.yml)，只编译并把固件作为构建产物上传。
+
+> GitHub 会在公开仓库 60 天没有任何活动时停掉定时工作流。小智很久没发版的话，到 Actions 页面重新启用即可。
+
+## 已知限制
+
+- 启动器字库只包含界面用到的汉字（约 280 个）和 ASCII。TF 卡文件名、Wi-Fi 名称里出现的其他汉字无法显示。
+- 小智的自动 OTA 升级已关闭，否则官方固件一发新版本，启动器就会被覆盖。升级靠本仓库的 Release，版本检查本身还在。
+- 小智启动后没有退出的接口，回到启动器需要重启（RESET 键或串口 `q`）。
+- 只在立创·实战派 ESP32-S3（N16R8）上验证过；小智的同名 C3 版本不在范围内。
+
+## 开发时用的硬件测试
+
+`tools/launcher_test.py` 通过串口控制设备：重启、等待菜单、依次打开每个功能、截图、退出，检查日志里的报错和内存变化。
+
+```
+pip install pyserial
+python tools/launcher_test.py boot              # 重启并截一张菜单
+python tools/launcher_test.py apps              # 逐个打开所有功能
+python tools/launcher_test.py bootkey           # BOOT 键逻辑
+python tools/launcher_test.py xiaozhi --dwell 30 --screenshot
+```
+
+按键从一个串口发出，输出从另一个串口读取（`--key-port`、`--out-port`）：这块板的 CH340 串口在连续输出较多数据时会丢字节，截图走原生 USB 口才完整。`tools/flash.py` 用 esptool 按 `flash_args` 烧录，不碰 NVS。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。启动器建立在小智（[78/xiaozhi-esp32](https://github.com/78/xiaozhi-esp32)，MIT 许可）之上；字库由思源黑体（SIL Open Font License 1.1）生成，许可文本在 `overlay/main/launcher/fonts/OFL.txt`。

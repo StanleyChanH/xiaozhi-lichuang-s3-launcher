@@ -1,0 +1,122 @@
+name: Sync Xiaozhi version
+
+# Looks for a new release of 78/xiaozhi-esp32, puts the launcher on top of it and
+# builds. When that works, upstream.conf records the new version, the change is
+# committed, and a release with the firmware is published. When it does not, an
+# issue with the label xiaozhi-sync asks for a hand.
+
+on:
+  schedule:
+    - cron: "23 2 * * *" # every day, UTC
+  workflow_dispatch:
+    inputs:
+      xiaozhi_ref:
+        description: "Xiaozhi tag to build against (empty: the latest release)"
+        type: string
+        default: ""
+      publish:
+        description: "Record the Xiaozhi version and publish a release when the build passes"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: xiaozhi-sync
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Look for a new Xiaozhi release
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+      latest: ${{ steps.check.outputs.latest }}
+      image: ${{ steps.check.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XIAOZHI_REF: ${{ inputs.xiaozhi_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 tools/sync.py check --github-output "$GITHUB_OUTPUT"
+
+  build:
+    name: Xiaozhi ${{ needs.check.outputs.latest }} + launcher
+    needs: check
+    if: needs.check.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ needs.check.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Put the launcher on top of the Xiaozhi sources
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python tools/source.py prepare --dir .work/xiaozhi-esp32 --ref "${{ needs.check.outputs.latest }}"
+
+      - name: Build
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python tools/build.py --no-prepare --src .work/xiaozhi-esp32 --out .work/dist/firmware \
+            --zip .work/dist/xiaozhi-${{ needs.check.outputs.latest }}_lichuang-dev.zip
+
+      - name: Keep the firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware-xiaozhi-${{ needs.check.outputs.latest }}
+          path: .work/dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Record the version and publish
+    needs: [check, build]
+    if: needs.check.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware-xiaozhi-${{ needs.check.outputs.latest }}
+          path: .work/dist
+
+      - name: Commit upstream.conf, tag, publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/release.py \
+            --tag "${{ needs.check.outputs.latest }}" \
+            --image "${{ needs.check.outputs.image }}" \
+            --zip ".work/dist/xiaozhi-${{ needs.check.outputs.latest }}_lichuang-dev.zip" \
+            --sums .work/dist/firmware/SHA256SUMS \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --github-step-summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Close the issues of syncs that needed a hand
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/sync.py close-issues --tag "${{ needs.check.outputs.latest }}"
+
+  report:
+    name: Ask for a hand
+    needs: [check, build]
+    if: needs.check.outputs.run == 'true' && failure()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/sync.py report-failure \
+            --tag "${{ needs.check.outputs.latest }}" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

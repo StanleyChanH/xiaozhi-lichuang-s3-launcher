@@ -1,0 +1,10 @@
+# Build output and the Xiaozhi working directory of the CI
+/firmware/
+/.work/
+/out/
+
+# Your ESP-IDF environment: copy tools/idf_env.example.cmd to tools/idf_env.cmd
+tools/idf_env.cmd
+
+__pycache__/
+*.pyc

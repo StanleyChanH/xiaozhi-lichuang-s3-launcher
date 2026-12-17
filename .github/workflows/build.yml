@@ -1,0 +1,56 @@
+name: Build firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  config:
+    name: Read upstream.conf
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.conf.outputs.tag }}
+      image: ${{ steps.conf.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: conf
+        run: python3 tools/source.py info --github-output "$GITHUB_OUTPUT"
+
+  build:
+    name: Xiaozhi ${{ needs.config.outputs.tag }} + launcher
+    needs: config
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ needs.config.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Put the launcher on top of the Xiaozhi sources
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python tools/source.py prepare --dir .work/xiaozhi-esp32
+
+      - name: Build
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python tools/build.py --no-prepare --src .work/xiaozhi-esp32 --out .work/dist/firmware \
+            --zip .work/dist/xiaozhi-${{ needs.config.outputs.tag }}_lichuang-dev.zip
+
+      - name: Keep the firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware-xiaozhi-${{ needs.config.outputs.tag }}
+          path: .work/dist/*
+          if-no-files-found: error
+          compression-level: 0

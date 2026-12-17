@@ -1,0 +1,9 @@
+* text=auto
+
+# Patches are applied byte for byte; converting their line endings would break them.
+*.patch -text
+*.cmd text eol=crlf
+
+*.bin binary
+*.jpg binary
+*.otf binary

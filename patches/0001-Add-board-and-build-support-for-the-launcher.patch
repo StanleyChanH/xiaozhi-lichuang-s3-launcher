@@ -1,0 +1,286 @@
+From 63600c3fe21460085dedc423ba27f17bd6e7206a Mon Sep 17 00:00:00 2001
+From: StanleyChanH <34874348+StanleyChanH@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 11:20:59 +0800
+Subject: [PATCH 1/2] Add board and build support for the launcher
+
+Kconfig: LAUNCHER_ENABLE, on by default and only available for the Lichuang
+ESP32-S3 board, and LAUNCHER_KEEP_FIRMWARE.
+
+CMake: compile main/launcher/ when the launcher is enabled.
+
+Board: the common Board class can hand out its I2C bus and mount or unmount
+the SD card on request; the Lichuang board implements both (1-line SDMMC on
+GPIO47/48/21) and passes BOOT button clicks to the launcher while it is up.
+
+The build of the board gets long file names with UTF-8 encoding in FatFs,
+which the TF card demo of the launcher needs. They go into sdkconfig_append
+of the board: the two are choice symbols, and Kconfig cannot select those.
+---
+ main/CMakeLists.txt                           |  9 ++
+ main/Kconfig.projbuild                        | 17 ++++
+ main/boards/common/board.h                    | 15 +++
+ main/boards/lckfb/szpi-esp32s3/config.json    |  4 +-
+ .../lckfb/szpi-esp32s3/lichuang_dev_board.cc  | 99 +++++++++++++++++++
+ 5 files changed, 143 insertions(+), 1 deletion(-)
+
+diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
+index 45204d6..edc3941 100644
+--- a/main/CMakeLists.txt
++++ b/main/CMakeLists.txt
+@@ -1166,6 +1166,14 @@ if(CONFIG_IDF_TARGET_ESP32S3)
+     list(APPEND SOURCES "boards/common/esp32_camera.cc")
+ endif()
+ 
++# Hardware launcher shown before Xiaozhi (see main/launcher)
++if(CONFIG_LAUNCHER_ENABLE)
++    file(GLOB LAUNCHER_SOURCES "launcher/*.cc" "launcher/apps/*.cc" "launcher/fonts/*.c")
++    list(APPEND SOURCES ${LAUNCHER_SOURCES})
++    list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
++    set(LAUNCHER_REQUIRES esp_driver_sdmmc sdmmc)
++endif()
++
+ set(MAIN_PRIV_REQUIRES_EXTRA "")
+ if(CONFIG_XIAOZHI_NETWORK_ETHERNET AND CONFIG_XIAOZHI_ETH_PHY_IP101)
+     list(APPEND MAIN_PRIV_REQUIRES_EXTRA espressif__ip101)
+@@ -1227,6 +1235,7 @@ idf_component_register(SRCS ${SOURCES}
+                         fatfs
+                         xiaozhi-fonts
+                         ${MAIN_PRIV_REQUIRES_EXTRA}
++                        ${LAUNCHER_REQUIRES}
+                     )
+ 
+ # Keep project-owned C++ on GNU C++23. ESP-IDF 6 may default to a newer
+diff --git a/main/Kconfig.projbuild b/main/Kconfig.projbuild
+index 80161a1..fe11567 100644
+--- a/main/Kconfig.projbuild
++++ b/main/Kconfig.projbuild
+@@ -6,6 +6,23 @@ config OTA_URL
+     help
+         The application will access this URL to check for new firmwares and server address.
+ 
++config LAUNCHER_ENABLE
++    bool "Boot into the hardware launcher"
++    depends on BOARD_TYPE_LICHUANG_DEV_S3
++    default y
++    help
++        Show a launcher menu at boot that starts Xiaozhi only when it is selected.
++        The other entries are hardware demo applications (display, touch, camera,
++        audio, sensors, storage, Wi-Fi) for the peripherals of the board.
++
++config LAUNCHER_KEEP_FIRMWARE
++    bool "Never upgrade the firmware automatically"
++    depends on LAUNCHER_ENABLE
++    default y
++    help
++        Skip the automatic OTA upgrade, which would replace the launcher firmware with
++        the official build of the same board. The version check itself stays enabled.
++
+ choice
+     prompt "Flash Assets"
+     default FLASH_DEFAULT_ASSETS if !USE_EMOTE_MESSAGE_STYLE
+diff --git a/main/boards/common/board.h b/main/boards/common/board.h
+index 53dfecb..c2dd65b 100644
+--- a/main/boards/common/board.h
++++ b/main/boards/common/board.h
+@@ -9,6 +9,7 @@
+ #include <functional>
+ #include <network_interface.h>
+ #include <esp_system.h>
++#include <driver/i2c_master.h>
+ #include <cJSON.h>
+ 
+ #include "led/led.h"
+@@ -16,6 +17,14 @@
+ #include "camera.h"
+ #include "assets.h"
+ 
++// Description of a mounted SD card, see Board::MountSdCard().
++struct SdCardInfo {
++    std::string name;           // product name from the card ID
++    uint64_t capacity_bytes;    // total size
++    uint64_t free_bytes;        // free space, 0 when it could not be read
++    uint32_t clock_khz;         // bus clock the card was driven at
++};
++
+ /**
+  * Network events for unified callback
+  */
+@@ -79,6 +88,12 @@ public:
+     virtual bool GetTemperature(float& esp32temp);
+     virtual Display* GetDisplay();
+     virtual Camera* GetCamera();
++    // Access to peripherals that only some boards have. The defaults say "not available".
++    virtual i2c_master_bus_handle_t GetI2cBusHandle() { return nullptr; }
++    // Mounts the SD card at `mount_point` and describes it. Returns false when there is
++    // no card, it cannot be mounted, or the board has no slot.
++    virtual bool MountSdCard(const char* mount_point, SdCardInfo& info) { return false; }
++    virtual void UnmountSdCard() {}
+     virtual NetworkInterface* GetNetwork() = 0;
+     virtual void StartNetwork() = 0;
+     virtual void SetNetworkEventCallback(NetworkEventCallback callback) { (void)callback; }
+diff --git a/main/boards/lckfb/szpi-esp32s3/config.json b/main/boards/lckfb/szpi-esp32s3/config.json
+index 3ad1c11..58d375a 100644
+--- a/main/boards/lckfb/szpi-esp32s3/config.json
++++ b/main/boards/lckfb/szpi-esp32s3/config.json
+@@ -6,7 +6,9 @@
+         {
+             "name": "lichuang-dev",
+             "sdkconfig_append": [
+-                "CONFIG_USE_DEVICE_AEC=y"
++                "CONFIG_USE_DEVICE_AEC=y",
++                "CONFIG_FATFS_LFN_HEAP=y",
++                "CONFIG_FATFS_API_ENCODING_UTF_8=y"
+             ]
+         }
+     ]
+diff --git a/main/boards/lckfb/szpi-esp32s3/lichuang_dev_board.cc b/main/boards/lckfb/szpi-esp32s3/lichuang_dev_board.cc
+index 2094f16..7e910ad 100644
+--- a/main/boards/lckfb/szpi-esp32s3/lichuang_dev_board.cc
++++ b/main/boards/lckfb/szpi-esp32s3/lichuang_dev_board.cc
+@@ -18,6 +18,20 @@
+ #include <esp_lvgl_port.h>
+ #include <lvgl.h>
+ 
++#if CONFIG_LAUNCHER_ENABLE
++#include <driver/sdmmc_host.h>
++#include <esp_vfs_fat.h>
++#include <ff.h>
++#include <sdmmc_cmd.h>
++
++#include "launcher.h"
++
++// microSD slot on the back of the board, used as 1-line SDMMC.
++#define SD_CARD_PIN_CLK GPIO_NUM_47
++#define SD_CARD_PIN_CMD GPIO_NUM_48
++#define SD_CARD_PIN_D0  GPIO_NUM_21
++#endif
++
+ #define TAG "LichuangDevBoard"
+ 
+ class Pca9557 : public I2cDevice {
+@@ -68,6 +82,10 @@ private:
+     Pca9557* pca9557_;
+     Esp32Camera* camera_;
+     PressToTalkMcpTool* press_to_talk_tool_ = nullptr;
++#if CONFIG_LAUNCHER_ENABLE
++    sdmmc_card_t* sd_card_ = nullptr;
++    std::string sd_mount_point_;
++#endif
+ 
+     void InitializeI2c() {
+         // Initialize I2C peripheral
+@@ -102,6 +120,12 @@ private:
+ 
+     void InitializeButtons() {
+         boot_button_.OnClick([this]() {
++#if CONFIG_LAUNCHER_ENABLE
++            // Until Xiaozhi is selected the launcher owns the button.
++            if (Launcher::HandleButtonClick()) {
++                return;
++            }
++#endif
+             auto& app = Application::GetInstance();
+             // During startup (before connected), pressing BOOT button enters Wi-Fi config mode without reboot
+             if (app.GetDeviceState() == kDeviceStateStarting) {
+@@ -115,16 +139,30 @@ private:
+         });
+ 
+         boot_button_.OnPressDown([this]() {
++#if CONFIG_LAUNCHER_ENABLE
++            if (LauncherIsActive()) {
++                return;
++            }
++#endif
+             if (press_to_talk_tool_ && press_to_talk_tool_->IsPressToTalkEnabled()) {
+                 Application::GetInstance().StartListening();
+             }
+         });
+         boot_button_.OnPressUp([this]() {
++#if CONFIG_LAUNCHER_ENABLE
++            if (LauncherIsActive()) {
++                return;
++            }
++#endif
+             if (press_to_talk_tool_ && press_to_talk_tool_->IsPressToTalkEnabled()) {
+                 Application::GetInstance().StopListening();
+             }
+         });
+ 
++#if CONFIG_LAUNCHER_ENABLE
++        boot_button_.OnLongPress([this]() { Launcher::HandleButtonLongPress(); });
++#endif
++
+ #if CONFIG_USE_DEVICE_AEC
+         boot_button_.OnDoubleClick([this]() {
+             auto& app = Application::GetInstance();
+@@ -311,6 +349,67 @@ public:
+     virtual Camera* GetCamera() override {
+         return camera_;
+     }
++
++#if CONFIG_LAUNCHER_ENABLE
++    virtual i2c_master_bus_handle_t GetI2cBusHandle() override {
++        return i2c_bus_;
++    }
++
++    // Mounts the microSD card on demand; the slot is idle while Xiaozhi runs.
++    virtual bool MountSdCard(const char* mount_point, SdCardInfo& info) override {
++        if (sd_card_ != nullptr) {
++            return sd_mount_point_ == mount_point;
++        }
++        sdmmc_host_t host = SDMMC_HOST_DEFAULT();
++        sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
++        slot.clk = SD_CARD_PIN_CLK;
++        slot.cmd = SD_CARD_PIN_CMD;
++        slot.d0 = SD_CARD_PIN_D0;
++        slot.d1 = GPIO_NUM_NC;
++        slot.d2 = GPIO_NUM_NC;
++        slot.d3 = GPIO_NUM_NC;
++        slot.width = 1;
++        slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
++
++        esp_vfs_fat_sdmmc_mount_config_t mount_config = {};
++        mount_config.format_if_mount_failed = false;
++        mount_config.max_files = 4;
++        mount_config.allocation_unit_size = 16 * 1024;
++
++        esp_err_t err = esp_vfs_fat_sdmmc_mount(mount_point, &host, &slot, &mount_config, &sd_card_);
++        if (err != ESP_OK) {
++            ESP_LOGW(TAG, "Failed to mount the SD card: %s", esp_err_to_name(err));
++            sd_card_ = nullptr;
++            return false;
++        }
++        sd_mount_point_ = mount_point;
++        sdmmc_card_print_info(stdout, sd_card_);
++
++        info = {};
++        info.name.assign(sd_card_->cid.name,
++                         strnlen(sd_card_->cid.name, sizeof(sd_card_->cid.name)));
++        info.capacity_bytes = static_cast<uint64_t>(sd_card_->csd.capacity) *
++                              sd_card_->csd.sector_size;
++        info.clock_khz = sd_card_->real_freq_khz > 0 ? sd_card_->real_freq_khz
++                                                     : sd_card_->max_freq_khz;
++        // esp_vfs_fat_sdmmc_mount() registers the card on the first free FAT drive.
++        FATFS* fatfs = nullptr;
++        DWORD free_clusters = 0;
++        if (f_getfree("0:", &free_clusters, &fatfs) == FR_OK && fatfs != nullptr) {
++            info.free_bytes = static_cast<uint64_t>(free_clusters) * fatfs->csize * fatfs->ssize;
++        }
++        return true;
++    }
++
++    virtual void UnmountSdCard() override {
++        if (sd_card_ == nullptr) {
++            return;
++        }
++        esp_vfs_fat_sdcard_unmount(sd_mount_point_.c_str(), sd_card_);
++        sd_card_ = nullptr;
++        sd_mount_point_.clear();
++    }
++#endif
+ };
+ 
+ DECLARE_BOARD(LichuangDevBoard);
+-- 
+2.52.0.windows.1
+
