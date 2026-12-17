@@ -99,6 +99,7 @@ def notes(tag, upstream, run_url, sums, info, repository):
             if value.strip():
                 lines.append(f"- {key.strip()}：`{value.strip()}`")
     lines += [
+        "",
         "## 烧录",
         "",
         "解压后得到 `firmware` 目录。只更新应用程序、保留 Wi-Fi 配置（推荐）：",

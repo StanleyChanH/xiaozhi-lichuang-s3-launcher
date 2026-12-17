@@ -128,7 +128,8 @@ python tools/source.py export
 [`.github/workflows/sync.yml`](.github/workflows/sync.yml) 每天 UTC 02:23（北京时间 10:23）运行一次：
 
 1. 查小智的最新 Release，和 `upstream.conf` 里的版本比较。一样就结束，不花编译时间。
-2. 有新版本：把补丁套到新版本上（`git am -3`，三方合并），拷入 `overlay/`，用小智官方 CI 在那个版本使用的 IDF 镜像编译。3. **编译通过**：把新的版本号提交到 `main`，打 tag `v<小智版本>-launcher.<序号>`，发布带固件的 Release，并关闭之前同步失败的 Issue。全程不需要人工操作。
+2. 有新版本：把补丁套到新版本上（`git am -3`，三方合并），拷入 `overlay/`，用小智官方 CI 在那个版本使用的 IDF 镜像编译。
+3. **编译通过**：把新的版本号提交到 `main`，打 tag `v<小智版本>-launcher.<序号>`，发布带固件的 Release，并关闭之前同步失败的 Issue。全程不需要人工操作。
 4. **补丁冲突或编译失败**：开一个带 `xiaozhi-sync` 标签的 Issue，写明处理步骤。按步骤解决并推送后，在 Actions 里手动运行一次 **Sync Xiaozhi version** 工作流来发布固件。
 
 也可以手动运行这个工作流：Actions → Sync Xiaozhi version → Run workflow。可以指定一个小智 tag 来试编译；不勾选 `publish` 就只编译、发布为构建产物。
