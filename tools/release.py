@@ -87,11 +87,18 @@ def upstream_commit(conf, tag):
     return commit
 
 
-def notes(tag, upstream, run_url, sums, repository):
+def notes(tag, upstream, run_url, sums, info, repository):
     lines = [
         f"基于小智 [{tag}](https://github.com/{upstream}/releases/tag/{tag}) 的立创实战派 ESP32-S3 "
         f"启动器固件，由 [CI 编译]({run_url})。",
-        "",
+    ]
+    if info and info.is_file():
+        lines += ["", "固件信息（`firmware/BUILD_INFO` 里也有）：", ""]
+        for line in info.read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition(":")
+            if value.strip():
+                lines.append(f"- {key.strip()}：`{value.strip()}`")
+    lines += [
         "## 烧录",
         "",
         "解压后得到 `firmware` 目录。只更新应用程序、保留 Wi-Fi 配置（推荐）：",
@@ -128,6 +135,7 @@ def main():
     parser.add_argument("--image", required=True, help="the ESP-IDF image that built it")
     parser.add_argument("--zip", type=pathlib.Path, required=True, help="the firmware zip to upload")
     parser.add_argument("--sums", type=pathlib.Path, help="SHA256SUMS of the firmware, for the release notes")
+    parser.add_argument("--info", type=pathlib.Path, help="BUILD_INFO of the firmware, for the release notes")
     parser.add_argument("--run-url", required=True, help="the workflow run that built the firmware")
     parser.add_argument("--dry-run", action="store_true", help="print what would happen, change nothing")
     parser.add_argument("--github-step-summary", help="also append the release link to this file")
@@ -168,7 +176,7 @@ def main():
         git("remote", "get-url", "origin", capture=True).rstrip("/").removesuffix(".git").split("/")[-2:])
     path = source.ROOT / ".work" / "release-notes.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(notes(args.tag, source.upstream_slug(conf), args.run_url, args.sums, repository),
+    path.write_text(notes(args.tag, source.upstream_slug(conf), args.run_url, args.sums, args.info, repository),
                     encoding="utf-8", newline="\n")
     say(args.dry_run, f"release {name} with {args.zip}")
     if not args.dry_run:

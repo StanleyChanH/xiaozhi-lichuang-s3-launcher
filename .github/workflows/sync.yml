@@ -99,6 +99,7 @@ jobs:
             --image "${{ needs.check.outputs.image }}" \
             --zip ".work/dist/xiaozhi-${{ needs.check.outputs.latest }}_lichuang-dev.zip" \
             --sums .work/dist/firmware/SHA256SUMS \
+            --info .work/dist/firmware/BUILD_INFO \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --github-step-summary "$GITHUB_STEP_SUMMARY"
 

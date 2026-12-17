@@ -1,9 +1,13 @@
 """The version sync of the CI: is there a new Xiaozhi release, and what then.
 
 Usage:
-  python sync.py check --github-output FILE     outputs run, latest and image
+  python sync.py check [--ref TAG] --github-output FILE     outputs run, latest and image
   python sync.py report-failure --tag TAG --run-url URL
   python sync.py close-issues --tag TAG
+
+check takes the Xiaozhi tag from --ref, else from $XIAOZHI_REF (what the workflow
+passes for a manual run), else it asks for the latest release. A manual run always
+builds; a scheduled one only when the latest release is not the one in upstream.conf.
 
 Needs the gh command, logged in through GH_TOKEN (GitHub runners are).
 """
@@ -42,7 +46,7 @@ def check(args):
     conf = source.load_conf()
     repo = source.upstream_slug(conf)
     manual = os.environ.get("EVENT_NAME") == "workflow_dispatch"
-    tag = args.ref or gh("api", f"repos/{repo}/releases/latest", "--jq", ".tag_name")
+    tag = args.ref or os.environ.get("XIAOZHI_REF") or gh("api", f"repos/{repo}/releases/latest", "--jq", ".tag_name")
     fields = {
         "run": "true" if manual or tag != conf["XIAOZHI_TAG"] else "false",
         "latest": tag,

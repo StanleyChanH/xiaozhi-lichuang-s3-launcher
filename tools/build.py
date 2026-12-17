@@ -34,6 +34,27 @@ IMAGES = [
 ]
 
 
+def describe(binary, tree, conf):
+    """What the application image says about itself, plus the Xiaozhi release under it.
+
+    The strings come from the application descriptor at the start of the image
+    (esp_app_desc_t): version, build time and date, ESP-IDF version.
+    """
+    data = binary.read_bytes()[0x20:0x120]
+
+    def text(start, size):
+        return data[start:start + size].split(b"\0")[0].decode("ascii", "replace")
+
+    base = source.base_commit(tree, conf)
+    tag = source.git("describe", "--tags", "--exact-match", base, cwd=tree, check=False) or "no tag"
+    return [
+        ("Xiaozhi", f"{text(16, 32)} ({tag} {base[:10]})"),
+        ("Board", f"{conf['BOARD']} as {conf['BOARD_NAME']}, {conf['LANGUAGE']}"),
+        ("ESP-IDF", text(112, 32)),
+        ("Built", f"{text(96, 16)} {text(80, 16)}"),
+    ]
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -92,6 +113,11 @@ def main():
         target = args.out / pathlib.Path(name).name
         sums.append(f"{hashlib.sha256(target.read_bytes()).hexdigest()}  {target.name}")
     (args.out / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8", newline="\n")
+    info = describe(args.out / "xiaozhi.bin", src, conf)
+    (args.out / "BUILD_INFO").write_text("".join(f"{key + ':':12}{value}\n" for key, value in info),
+                                         encoding="utf-8", newline="\n")
+    for key, value in info:
+        print(f"  {key + ':':12}{value}")
     print(f"firmware: {args.out}")
     if args.zip:
         args.zip = args.zip.resolve()

@@ -57,6 +57,8 @@
 | `generated_assets.bin` | 0x800000 | 语音提示音等资源 |
 | `merged-binary.bin` | 0x0 | 以上文件合并成一个。**写到 0x0 会连带擦掉 0x9000 处的 NVS（Wi-Fi 配置等）** |
 
+`firmware` 里还有 `flash_args`（烧录地址表）、`SHA256SUMS`（校验值）和 `BUILD_INFO`（基于的小智版本、实际使用的 ESP-IDF 版本、编译时间）。
+
 从官方固件换过来，只更新应用程序即可，Wi-Fi 配置会保留（`COM4` 换成你的端口）：
 
 ```
@@ -126,13 +128,14 @@ python tools/source.py export
 [`.github/workflows/sync.yml`](.github/workflows/sync.yml) 每天 UTC 02:23（北京时间 10:23）运行一次：
 
 1. 查小智的最新 Release，和 `upstream.conf` 里的版本比较。一样就结束，不花编译时间。
-2. 有新版本：把补丁套到新版本上（`git am -3`，三方合并），拷入 `overlay/`，用小智官方 CI 在那个版本使用的 IDF 镜像编译。
-3. **编译通过**：把新的版本号提交到 `main`，打 tag `v<小智版本>-launcher.<序号>`，发布带固件的 Release，并关闭之前同步失败的 Issue。全程不需要人工操作。
+2. 有新版本：把补丁套到新版本上（`git am -3`，三方合并），拷入 `overlay/`，用小智官方 CI 在那个版本使用的 IDF 镜像编译。3. **编译通过**：把新的版本号提交到 `main`，打 tag `v<小智版本>-launcher.<序号>`，发布带固件的 Release，并关闭之前同步失败的 Issue。全程不需要人工操作。
 4. **补丁冲突或编译失败**：开一个带 `xiaozhi-sync` 标签的 Issue，写明处理步骤。按步骤解决并推送后，在 Actions 里手动运行一次 **Sync Xiaozhi version** 工作流来发布固件。
 
 也可以手动运行这个工作流：Actions → Sync Xiaozhi version → Run workflow。可以指定一个小智 tag 来试编译；不勾选 `publish` 就只编译、发布为构建产物。
 
 推送和 Pull Request 会运行 [`.github/workflows/build.yml`](.github/workflows/build.yml)，只编译并把固件作为构建产物上传。
+
+> **关于 ESP-IDF 版本**：`IDF_IMAGE` 用的是 Espressif 的镜像标签（如 `espressif/idf:release-v6.1`），这个标签会随 IDF 分支的更新而前移。所以不同时间编译的固件，ESP-IDF 版本可能不一样，即使小智版本相同。每个固件包的 `BUILD_INFO` 和 Release 说明里都写着实际使用的版本。需要完全可复现的话，把 `IDF_IMAGE` 固定成镜像摘要（`espressif/idf@sha256:…`）。
 
 > GitHub 会在公开仓库 60 天没有任何活动时停掉定时工作流。小智很久没发版的话，到 Actions 页面重新启用即可。
 
