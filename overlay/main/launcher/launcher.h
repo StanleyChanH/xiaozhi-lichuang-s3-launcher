@@ -11,6 +11,7 @@ enum class LauncherEventType : uint8_t {
     Key,              // character received on the serial console (value = character)
     TouchButton,      // on-screen button pressed (value = launcher button id)
     DebugSnapshot,    // console 's': dump a JPEG of the screen over the console
+    StatusTick,       // posted every few seconds while the launcher runs (refresh the battery)
 };
 
 struct LauncherEvent {

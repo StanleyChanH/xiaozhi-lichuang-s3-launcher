@@ -17,6 +17,7 @@
 #include "audio_codec.h"
 #include "board.h"
 #include "launcher_app.h"
+#include "launcher_battery.h"
 #include "launcher_ui.h"
 #include "qmi8658.h"
 #include "system_info.h"
@@ -165,6 +166,22 @@ std::vector<InfoRow> CollectInfo() {
     if (backlight != nullptr) {
         snprintf(value, sizeof(value), "%u %%", backlight->brightness());
         rows.push_back(Row("背光", value));
+    }
+
+    // Only the board revisions with a battery carry the SY6302 fuel gauge.
+    LauncherBatteryStatus battery;
+    if (LauncherBattery::GetInstance().Read(battery)) {
+        rows.push_back(Header("电池 (SY6302 电量计)"));
+        snprintf(value, sizeof(value), "%d %%", battery.percent);
+        rows.push_back(Row("电量", value));
+        snprintf(value, sizeof(value), "%d.%02d V", battery.millivolts / 1000,
+                 (battery.millivolts % 1000 + 5) / 10);
+        rows.push_back(Row("电压", value));
+        snprintf(value, sizeof(value), "%d mA (%s)", battery.current_ma,
+                 battery.charging ? "充电中" : battery.discharging ? "放电中" : "静置");
+        rows.push_back(Row("电流", value));
+    } else {
+        rows.push_back(Row("电量计", "未检测到 (只有带电池的版本才有)"));
     }
     return rows;
 }

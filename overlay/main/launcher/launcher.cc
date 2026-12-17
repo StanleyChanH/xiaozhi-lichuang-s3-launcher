@@ -7,10 +7,12 @@
 #include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -21,6 +23,7 @@
 #include "display.h"
 #include "jpg/image_to_jpeg.h"
 #include "launcher_app.h"
+#include "launcher_battery.h"
 #include "launcher_console.h"
 #include "launcher_ui.h"
 
@@ -37,6 +40,8 @@ constexpr int kTileGap = 6;
 constexpr int kFooterHeight = 22;
 // A number typed on the console is complete once no further digit arrives in this time.
 constexpr int kTypedNumberWaitMs = 700;
+// How often the menu asks for a fresh battery sample.
+constexpr int64_t kStatusPeriodUs = 5 * 1000 * 1000;
 
 std::atomic<bool> g_active{false};
 QueueHandle_t g_queue = nullptr;
@@ -44,6 +49,69 @@ QueueHandle_t g_queue = nullptr;
 struct MenuItem {
     const char* name;
     const char* description;
+};
+
+// Battery indicator in the title bar: an outline whose fill shows the level, then the
+// percentage. Hidden while the board has no fuel gauge.
+class BatteryIndicator {
+public:
+    // All methods are called with the LVGL mutex held.
+    explicit BatteryIndicator(lv_obj_t* parent) {
+        using namespace launcher_ui;
+        root_ = CreatePanel(parent, 0, 0, kWidth, kHeight, kColorSurface, 0);
+        body_ = CreatePanel(root_, 0, (kHeight - kBodyHeight) / 2, kBodyWidth, kBodyHeight,
+                            kColorSurface, 2);
+        lv_obj_set_style_border_color(body_, lv_color_hex(kColorTextDim), 0);
+        lv_obj_set_style_border_width(body_, 1, 0);
+        lv_obj_set_style_border_opa(body_, LV_OPA_COVER, 0);
+        fill_ = CreatePanel(body_, 0, 0, 0, kBodyHeight - 4, kColorText, 1);
+        CreatePanel(root_, kBodyWidth, kHeight / 2 - 2, 2, 4, kColorTextDim, 0);
+        text_ = CreateLabel(root_, "", &launcher_font_14, kColorText);
+        lv_obj_set_pos(text_, kBodyWidth + 6, 0);
+        Hide();
+    }
+
+    void Show() {
+        lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    void Hide() {
+        lv_obj_add_flag(root_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    lv_obj_t* root() const { return root_; }
+
+    void Set(const LauncherBatteryStatus& status) {
+        using namespace launcher_ui;
+        const int level = std::clamp(status.percent, 0, 100);
+        // Inside the 1 px border; a nearly empty battery keeps a visible sliver.
+        const int inner = kBodyWidth - 4;
+        lv_obj_set_width(fill_, level == 0 ? 0 : std::max(inner * level / 100, 2));
+        uint32_t color = kColorText;
+        if (status.charging) {
+            color = kColorSuccess;
+        } else if (level <= 10) {
+            color = kColorDanger;
+        } else if (level <= 20) {
+            color = kColorWarning;
+        }
+        lv_obj_set_style_bg_color(fill_, lv_color_hex(color), 0);
+        lv_obj_set_style_text_color(text_, lv_color_hex(color), 0);
+        char text[8];
+        snprintf(text, sizeof(text), "%d%%", level);
+        lv_label_set_text(text_, text);
+    }
+
+private:
+    static constexpr int kBodyWidth = 20;
+    static constexpr int kBodyHeight = 10;
+    static constexpr int kWidth = kBodyWidth + 6 + 38;
+    static constexpr int kHeight = 14;
+
+    lv_obj_t* root_ = nullptr;
+    lv_obj_t* body_ = nullptr;
+    lv_obj_t* fill_ = nullptr;
+    lv_obj_t* text_ = nullptr;
 };
 
 // Returns the highlight step for a navigation key, or 0 when the key is not one.
@@ -126,6 +194,11 @@ public:
                 LauncherDebugSnapshot();
                 continue;
             }
+            if (event.type == LauncherEventType::StatusTick) {
+                launcher_ui::LvglLock lock;
+                UpdateBattery();
+                continue;
+            }
             const int number = typed;
             typed = -1;
             switch (event.type) {
@@ -178,6 +251,18 @@ public:
 private:
     int count() const { return static_cast<int>(items_.size()); }
 
+    // LVGL mutex held. The gauge needs a moment after boot before it answers, hence the
+    // periodic refresh rather than a single check.
+    void UpdateBattery() {
+        LauncherBatteryStatus status;
+        if (LauncherBattery::GetInstance().Read(status)) {
+            battery_->Set(status);
+            battery_->Show();
+        } else {
+            battery_->Hide();
+        }
+    }
+
     // Builds the menu once; it is hidden and shown again around each application.
     void Build() {
         using namespace launcher_ui;
@@ -192,6 +277,10 @@ private:
         snprintf(version, sizeof(version), "v%s", esp_app_get_description()->version);
         lv_obj_t* version_label = CreateLabel(header, version, &launcher_font_14, kColorTextDim);
         lv_obj_align(version_label, LV_ALIGN_RIGHT_MID, -8, 0);
+
+        battery_ = std::make_unique<BatteryIndicator>(header);
+        lv_obj_align_to(battery_->root(), version_label, LV_ALIGN_OUT_LEFT_MID, -12, 0);
+        UpdateBattery();
 
         lv_obj_t* grid = lv_obj_create(root_);
         lv_obj_set_style_bg_opa(grid, LV_OPA_TRANSP, 0);
@@ -261,6 +350,7 @@ private:
 
     std::vector<MenuItem> items_;
     std::vector<lv_obj_t*> tiles_;
+    std::unique_ptr<BatteryIndicator> battery_;
     lv_obj_t* root_ = nullptr;
     lv_obj_t* footer_ = nullptr;
     int highlight_ = kXiaozhiIndex;
@@ -428,6 +518,20 @@ void Launcher::RunTask() {
     g_active = true;
     PrintMenu(menu);
 
+    // The battery is sampled by its own task; the menu only needs a regular nudge to
+    // pick up the latest value.
+    LauncherBattery::GetInstance().Start();
+    esp_timer_create_args_t tick_config = {};
+    tick_config.callback = [](void* arg) {
+        (void)arg;
+        LauncherPostEvent(LauncherEventType::StatusTick, 0);
+    };
+    tick_config.name = "launcher_status";
+    esp_timer_handle_t status_timer = nullptr;
+    if (esp_timer_create(&tick_config, &status_timer) == ESP_OK) {
+        esp_timer_start_periodic(status_timer, kStatusPeriodUs);
+    }
+
     for (;;) {
         const int selection = menu.Run();
         if (selection == kXiaozhiIndex) {
@@ -447,6 +551,10 @@ void Launcher::RunTask() {
     // The launcher is over: drop every launcher object before Application::SetupUI()
     // builds the Xiaozhi UI on the same screen.
     g_active = false;
+    if (status_timer != nullptr) {
+        esp_timer_stop(status_timer);
+        esp_timer_delete(status_timer);
+    }
     {
         launcher_ui::LvglLock lock;
         menu.Destroy();

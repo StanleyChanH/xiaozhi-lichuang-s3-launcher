@@ -1,4 +1,4 @@
-From 63600c3fe21460085dedc423ba27f17bd6e7206a Mon Sep 17 00:00:00 2001
+From e6248b2f91bf13f9c8a71706b6d55203d7a0a14c Mon Sep 17 00:00:00 2001
 From: StanleyChanH <34874348+StanleyChanH@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 11:20:59 +0800
 Subject: [PATCH 1/2] Add board and build support for the launcher
@@ -16,24 +16,25 @@ The build of the board gets long file names with UTF-8 encoding in FatFs,
 which the TF card demo of the launcher needs. They go into sdkconfig_append
 of the board: the two are choice symbols, and Kconfig cannot select those.
 ---
- main/CMakeLists.txt                           |  9 ++
- main/Kconfig.projbuild                        | 17 ++++
- main/boards/common/board.h                    | 15 +++
- main/boards/lckfb/szpi-esp32s3/config.json    |  4 +-
- .../lckfb/szpi-esp32s3/lichuang_dev_board.cc  | 99 +++++++++++++++++++
- 5 files changed, 143 insertions(+), 1 deletion(-)
+ main/CMakeLists.txt                           |  10 ++
+ main/Kconfig.projbuild                        |  17 +++
+ main/boards/common/board.h                    |  15 +++
+ main/boards/lckfb/szpi-esp32s3/config.json    |   4 +-
+ .../lckfb/szpi-esp32s3/lichuang_dev_board.cc  | 113 ++++++++++++++++++
+ 5 files changed, 158 insertions(+), 1 deletion(-)
 
 diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
-index 45204d6..edc3941 100644
+index 45204d6..6a3bab8 100644
 --- a/main/CMakeLists.txt
 +++ b/main/CMakeLists.txt
-@@ -1166,6 +1166,14 @@ if(CONFIG_IDF_TARGET_ESP32S3)
+@@ -1166,6 +1166,15 @@ if(CONFIG_IDF_TARGET_ESP32S3)
      list(APPEND SOURCES "boards/common/esp32_camera.cc")
  endif()
  
 +# Hardware launcher shown before Xiaozhi (see main/launcher)
 +if(CONFIG_LAUNCHER_ENABLE)
-+    file(GLOB LAUNCHER_SOURCES "launcher/*.cc" "launcher/apps/*.cc" "launcher/fonts/*.c")
++    file(GLOB LAUNCHER_SOURCES CONFIGURE_DEPENDS "launcher/*.cc" "launcher/apps/*.cc"
++         "launcher/fonts/*.c")
 +    list(APPEND SOURCES ${LAUNCHER_SOURCES})
 +    list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
 +    set(LAUNCHER_REQUIRES esp_driver_sdmmc sdmmc)
@@ -42,7 +43,7 @@ index 45204d6..edc3941 100644
  set(MAIN_PRIV_REQUIRES_EXTRA "")
  if(CONFIG_XIAOZHI_NETWORK_ETHERNET AND CONFIG_XIAOZHI_ETH_PHY_IP101)
      list(APPEND MAIN_PRIV_REQUIRES_EXTRA espressif__ip101)
-@@ -1227,6 +1235,7 @@ idf_component_register(SRCS ${SOURCES}
+@@ -1227,6 +1236,7 @@ idf_component_register(SRCS ${SOURCES}
                          fatfs
                          xiaozhi-fonts
                          ${MAIN_PRIV_REQUIRES_EXTRA}
@@ -134,10 +135,10 @@ index 3ad1c11..58d375a 100644
          }
      ]
 diff --git a/main/boards/lckfb/szpi-esp32s3/lichuang_dev_board.cc b/main/boards/lckfb/szpi-esp32s3/lichuang_dev_board.cc
-index 2094f16..7e910ad 100644
+index 2094f16..418d753 100644
 --- a/main/boards/lckfb/szpi-esp32s3/lichuang_dev_board.cc
 +++ b/main/boards/lckfb/szpi-esp32s3/lichuang_dev_board.cc
-@@ -18,6 +18,20 @@
+@@ -18,6 +18,21 @@
  #include <esp_lvgl_port.h>
  #include <lvgl.h>
  
@@ -148,6 +149,7 @@ index 2094f16..7e910ad 100644
 +#include <sdmmc_cmd.h>
 +
 +#include "launcher.h"
++#include "launcher_battery.h"
 +
 +// microSD slot on the back of the board, used as 1-line SDMMC.
 +#define SD_CARD_PIN_CLK GPIO_NUM_47
@@ -158,7 +160,7 @@ index 2094f16..7e910ad 100644
  #define TAG "LichuangDevBoard"
  
  class Pca9557 : public I2cDevice {
-@@ -68,6 +82,10 @@ private:
+@@ -68,6 +83,10 @@ private:
      Pca9557* pca9557_;
      Esp32Camera* camera_;
      PressToTalkMcpTool* press_to_talk_tool_ = nullptr;
@@ -169,7 +171,7 @@ index 2094f16..7e910ad 100644
  
      void InitializeI2c() {
          // Initialize I2C peripheral
-@@ -102,6 +120,12 @@ private:
+@@ -102,6 +121,12 @@ private:
  
      void InitializeButtons() {
          boot_button_.OnClick([this]() {
@@ -182,7 +184,7 @@ index 2094f16..7e910ad 100644
              auto& app = Application::GetInstance();
              // During startup (before connected), pressing BOOT button enters Wi-Fi config mode without reboot
              if (app.GetDeviceState() == kDeviceStateStarting) {
-@@ -115,16 +139,30 @@ private:
+@@ -115,16 +140,30 @@ private:
          });
  
          boot_button_.OnPressDown([this]() {
@@ -213,7 +215,7 @@ index 2094f16..7e910ad 100644
  #if CONFIG_USE_DEVICE_AEC
          boot_button_.OnDoubleClick([this]() {
              auto& app = Application::GetInstance();
-@@ -311,6 +349,67 @@ public:
+@@ -311,6 +350,80 @@ public:
      virtual Camera* GetCamera() override {
          return camera_;
      }
@@ -221,6 +223,19 @@ index 2094f16..7e910ad 100644
 +#if CONFIG_LAUNCHER_ENABLE
 +    virtual i2c_master_bus_handle_t GetI2cBusHandle() override {
 +        return i2c_bus_;
++    }
++
++    // Battery level from the SY6302 gauge, sampled by the launcher's own task. Boards
++    // without the gauge report no battery, so Xiaozhi hides the battery icon.
++    virtual bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override {
++        LauncherBatteryStatus status;
++        if (!LauncherBattery::GetInstance().Read(status)) {
++            return false;
++        }
++        level = status.percent;
++        charging = status.charging;
++        discharging = status.discharging;
++        return true;
 +    }
 +
 +    // Mounts the microSD card on demand; the slot is idle while Xiaozhi runs.
