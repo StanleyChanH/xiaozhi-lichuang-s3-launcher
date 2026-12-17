@@ -78,7 +78,8 @@ git commit -am "Sync Xiaozhi {args.tag}" && git push
     if earlier:
         print(gh("issue", "comment", earlier, "--body", body))
     else:
-        print(gh("issue", "create", f"小智 {args.tag}：版本同步需要手动处理", "--label", LABEL, "--body", body))
+        print(gh("issue", "create", "--title", f"小智 {args.tag}：版本同步需要手动处理",
+                 "--label", LABEL, "--body", body))
 
 
 def close_issues(args):
