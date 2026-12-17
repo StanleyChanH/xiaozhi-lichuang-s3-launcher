@@ -206,9 +206,14 @@ def prepare(args):
             problems.append("overlay files changed here: " + ", ".join(changed[:5]))
         if extra:
             problems.append("files that overlay/ does not have: " + ", ".join(extra[:5]))
-        commits = int(git("rev-list", "--count", f"{base_commit(tree, conf)}..HEAD", cwd=tree, check=False) or 0)
-        if commits > len(patches):
-            problems.append(f"{commits - len(patches)} commit(s) on top of the patches are not in patches/")
+        marker = git_path(tree, "launcher-base")
+        if marker.is_file():
+            base = marker.read_text(encoding="utf-8").strip()
+            count = int(git("rev-list", "--count", f"{base}..HEAD", cwd=tree, check=False) or 0)
+            on_the_patches = subprocess.run(["git", "merge-base", "--is-ancestor", base, "HEAD"],
+                                            cwd=tree, check=False).returncode == 0
+            if on_the_patches and count > len(patches):
+                problems.append(f"{count - len(patches)} commit(s) on top of the patches are not in patches/")
         if problems:
             print(f"{tree} holds work that is not in this repository:")
             for problem in problems:
