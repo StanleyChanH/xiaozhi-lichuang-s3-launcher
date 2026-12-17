@@ -135,9 +135,10 @@ def main():
 
     conf = source.load_conf()
     commit = upstream_commit(conf, args.tag)
-    env = dict(os.environ)
-    if not git("config", "--get", "user.email", capture=True):
-        env.update(IDENTITY)
+    # git config exits with 1 when no identity is configured, as on the runners.
+    identified = subprocess.run(["git", "config", "--get", "user.email"], cwd=source.ROOT, check=False,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    env = dict(os.environ) if identified else {**os.environ, **IDENTITY}
 
     before = source.CONF.read_text(encoding="utf-8").splitlines()
     updates = {"XIAOZHI_TAG": args.tag, "XIAOZHI_COMMIT": commit, "IDF_IMAGE": args.image}

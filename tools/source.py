@@ -233,6 +233,11 @@ def prepare(args):
     git("reset", "--quiet", "--hard", cwd=tree)
     for rel in dirs:
         replace_tree(OVERLAY / rel, tree / rel)
+    # Written before git am: should the patches conflict, whatever gets committed on
+    # top after resolving them belongs to this base.
+    marker = git_path(tree, "launcher-base")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(commit + "\n", encoding="utf-8")
 
     env = dict(os.environ)
     if not git("config", "--get", "user.email", cwd=tree, check=False):
@@ -245,9 +250,6 @@ def prepare(args):
         print("  2. git add <files> && git am --continue")
         print("  3. python tools/source.py export")
         return 1
-    marker = git_path(tree, "launcher-base")
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(commit + "\n", encoding="utf-8")
     return 0
 
 
@@ -261,6 +263,10 @@ def export(args):
     commits = git("rev-list", "--reverse", f"{base}..HEAD", cwd=tree, check=False).split()
     if not commits:
         sys.exit(f"No commits on top of {base[:10]} in {tree}; there is nothing to put into patches/")
+    for sha in commits:
+        if git("branch", "-r", "--contains", sha, cwd=tree, check=False):
+            sys.exit(f"{sha[:10]} in {tree} is a Xiaozhi commit, not a patch: {base[:10]} is not the base "
+                     f"of this working directory. Run 'python tools/source.py prepare' first.")
     before = set(git("status", "--porcelain", cwd=ROOT, check=False).splitlines())
 
     write_patches(tree, base)

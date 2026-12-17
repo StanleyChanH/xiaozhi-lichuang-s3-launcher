@@ -115,6 +115,8 @@ python tools/source.py export
 
 `export` 把 `overlay/` 目录里的改动拷回仓库；对补丁涉及的文件，要先在工作目录里提交（`git commit -a`），`export` 再把这些提交重新生成为 `patches/`。工作目录里有没导出的修改时，`prepare` 会拒绝执行，免得覆盖掉。
 
+把启动器移到另一个小智版本上也是同一条路：`python tools/source.py prepare --ref v2.7.0`。补丁套得上就能直接编译；套不上会停在冲突处，在工作目录里解决、`git am --continue`，再 `export`，它会把 `upstream.conf` 一起改成新版本。CI 的版本同步遇到冲突时就是这样处理的，只是需要人来解决冲突那一步。
+
 改了界面上的文字要重新生成字库（脚本会自动收集 `main/launcher` 里用到的汉字）：在工作目录里运行 `python scripts/launcher/gen_fonts.py`，然后 `export`。
 
 ## 小智版本同步
