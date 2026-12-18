@@ -131,11 +131,16 @@ protected:
         read_failures_ = 0;
         const float magnitude =
             sqrtf(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]);
-        // Gravity points along the sensor's X axis when the board lies flat, so the Y
-        // and Z components are the in-plane tilt (pitch about Z, roll about Y).
-        const float pitch =
-            atan2f(accel[1], sqrtf(accel[0] * accel[0] + accel[2] * accel[2])) * kDegreesPerRadian;
+        // Sensor axes, measured on this board: X points out of the screen (it reads +1 g
+        // when the board lies flat, screen up), Z towards the top of the screen (+1 g when
+        // the board stands upright) and Y to the right of the screen. At rest the
+        // accelerometer points up, so the ball rolls towards the low side: to the right
+        // when the right edge is down (roll > 0) and down when the top edge is up
+        // (pitch > 0).
         const float roll =
+            -atan2f(accel[1], sqrtf(accel[0] * accel[0] + accel[2] * accel[2])) *
+            kDegreesPerRadian;
+        const float pitch =
             atan2f(accel[2], sqrtf(accel[0] * accel[0] + accel[1] * accel[1])) * kDegreesPerRadian;
         const int64_t now = esp_timer_get_time();
         if (magnitude > kShakeThresholdG) {
@@ -162,7 +167,8 @@ protected:
                                  roll_, temperature_}) {
             lv_label_set_text(readout->label, readout->text);
         }
-        // Gravity pulls the ball towards the low side of the board.
+        // Gravity pulls the ball towards the low side of the board: roll moves it along
+        // the screen's width, pitch along its height.
         const int travel = (kLevelSize - kBallSize) / 2;
         const int ball_x = travel + std::clamp(static_cast<int>(roll / kLevelRangeDegrees * travel),
                                                -travel, travel);

@@ -56,7 +56,7 @@ private:
 // Menu positions of the demo applications, behind the Xiaozhi entry.
 enum LauncherAppOrder : int {
     kOrderSystemInfo = 1,
-    kOrderPaint = 2,
+    kOrderToolbox = 2,
     kOrderBacklight = 3,
     kOrderCamera = 4,
     kOrderRecorder = 5,
