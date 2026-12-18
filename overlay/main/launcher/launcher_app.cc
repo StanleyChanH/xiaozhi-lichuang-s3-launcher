@@ -54,16 +54,25 @@ void LauncherApp::BuildScreen() {
     const int height = lv_display_get_vertical_resolution(lv_display_get_default());
 
     root_ = CreatePanel(lv_screen_active(), 0, 0, width, height, kColorBackground, 0);
-    lv_obj_t* title_bar = CreatePanel(root_, 0, 0, width, kTitleBarHeight, kColorSurface, 0);
-    CreateButton(title_bar, "返回", kLauncherButtonBack, 3, 3, 48, kTitleBarHeight - 6,
-                 kColorSurfaceActive);
+    CreateBackground(root_);
+
+    // Header over the background: back button, title between two marks, and a neon rule.
+    lv_obj_t* title_bar = CreatePanel(root_, 0, 0, width, kTitleBarHeight, kColorBackground, 0);
+    lv_obj_set_style_bg_opa(title_bar, LV_OPA_TRANSP, 0);
+    CreateButton(title_bar, LAUNCHER_ICON_BACK " 返回", kLauncherButtonBack, 4, 3, 58,
+                 kTitleBarHeight - 6, kColorSurface);
     lv_obj_t* title = CreateLabel(title_bar, name(), &launcher_font_14, kColorText);
-    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_width(title, width - 114);
-    lv_obj_align(title, LV_ALIGN_CENTER, 24, 0);
+    lv_obj_align(title, LV_ALIGN_CENTER, 8, 0);
+    for (int side = 0; side < 2; side++) {
+        lv_obj_t* mark = CreatePanel(title_bar, 0, 0, 2, 10, kColorAccent, 0);
+        lv_obj_align_to(mark, title, side == 0 ? LV_ALIGN_OUT_LEFT_MID : LV_ALIGN_OUT_RIGHT_MID,
+                        side == 0 ? -8 : 8, 0);
+    }
+    CreateGradientLine(root_, 0, kTitleBarHeight - 1, width, 1, kHeaderRule);
 
     content_ = CreatePanel(root_, 0, kTitleBarHeight, width, height - kTitleBarHeight,
                            kColorBackground, 0);
+    lv_obj_set_style_bg_opa(content_, LV_OPA_TRANSP, 0);
     content_width_ = width;
     content_height_ = height - kTitleBarHeight;
 }

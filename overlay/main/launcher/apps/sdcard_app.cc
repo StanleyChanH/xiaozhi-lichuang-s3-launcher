@@ -72,6 +72,8 @@ std::string FormatSize(uint64_t bytes) {
 class SdCardApp : public LauncherApp {
 public:
     const char* name() const override { return "TF 卡"; }
+    const char* icon() const override { return LAUNCHER_ICON_SDCARD; }
+    uint32_t accent() const override { return launcher_ui::kNeonOrange; }
     const char* description() const override { return "显示 TF 卡容量和文件列表，测试读写速度"; }
 
 protected:
@@ -84,10 +86,12 @@ protected:
 
         scroll_ = CreatePanel(content_, 0, kListTop, content_width_,
                               content_height_ - kListTop - kBottomAreaHeight, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(scroll_, LV_OPA_TRANSP, 0);
         lv_obj_add_flag(scroll_, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_scroll_dir(scroll_, LV_DIR_VER);
         lv_obj_set_scrollbar_mode(scroll_, LV_SCROLLBAR_MODE_AUTO);
         list_ = CreatePanel(scroll_, 0, 0, content_width_ - 8, 0, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(list_, LV_OPA_TRANSP, 0);
 
         status_label_ = CreateLabel(content_, "", &launcher_font_14, kColorAccent);
         lv_obj_set_pos(status_label_, 12, content_height_ - 56);
@@ -96,7 +100,7 @@ protected:
         test_button_ = CreateButton(content_, "读写测试", kButtonTest, content_width_ - 206,
                                     content_height_ - 34, 96, 30, kColorSurface);
         CreateButton(content_, "重新挂载", kButtonRemount, content_width_ - 104,
-                     content_height_ - 34, 96, 30, kColorSurfaceActive);
+                     content_height_ - 34, 96, 30, kColorAccent);
 
         state_ = kSdMountPending;
         SetStatus("正在挂载 TF 卡...");
@@ -148,7 +152,7 @@ private:
         mounted_ = mounted;
         launcher_ui::LvglLock lock;
         launcher_ui::SetButtonColor(
-            test_button_, mounted ? launcher_ui::kColorSurfaceActive : launcher_ui::kColorSurface);
+            test_button_, mounted ? launcher_ui::kColorAccent : launcher_ui::kColorSurface);
         if (!mounted) {
             lv_label_set_text(info_label_, "未检测到 TF 卡");
             lv_label_set_text(usage_label_, "");

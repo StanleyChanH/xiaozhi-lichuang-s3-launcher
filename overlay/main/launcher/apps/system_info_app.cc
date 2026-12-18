@@ -189,6 +189,8 @@ std::vector<InfoRow> CollectInfo() {
 class SystemInfoApp : public LauncherApp {
 public:
     const char* name() const override { return "系统信息"; }
+    const char* icon() const override { return LAUNCHER_ICON_CHIP; }
+    uint32_t accent() const override { return launcher_ui::kColorViolet; }
     const char* description() const override { return "芯片、内存、固件版本和板载硬件自检"; }
 
 protected:
@@ -196,12 +198,14 @@ protected:
         using namespace launcher_ui;
         lv_obj_t* scroll =
             CreatePanel(content_, 0, 0, content_width_, content_height_, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(scroll, LV_OPA_TRANSP, 0);
         lv_obj_add_flag(scroll, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_scroll_dir(scroll, LV_DIR_VER);
         lv_obj_set_scrollbar_mode(scroll, LV_SCROLLBAR_MODE_AUTO);
         lv_obj_set_style_pad_all(scroll, 6, 0);
         list_ = CreatePanel(scroll, 0, 0, content_width_ - 12, content_height_ - 12,
                             kColorBackground, 0);
+        lv_obj_set_style_bg_opa(list_, LV_OPA_TRANSP, 0);
         Rebuild();
     }
 
@@ -226,34 +230,46 @@ private:
             ESP_LOGI(TAG_, "%s%s%s", row.label.c_str(), row.is_header ? "" : ": ",
                      row.is_header ? "" : row.value.c_str());
         }
-        const int label_width = 84;
-        const int value_x = label_width + 4;
-        const int value_width = content_width_ - 12 - value_x - 4;
-        int y = 0;
+        // One card per section: a title with a rule under it, then the label and value pairs.
+        const int card_width = content_width_ - 12;
+        const int label_width = 76;
+        int y = 0;      // top of the card being filled
+        int row_y = 0;  // next free line inside that card
+        lv_obj_t* card = nullptr;
+        auto CloseCard = [&]() {
+            if (card != nullptr) {
+                lv_obj_set_height(card, row_y + 4);
+                y += row_y + 4 + 6;
+            }
+        };
         for (const InfoRow& row : rows) {
             if (row.is_header) {
+                CloseCard();
+                card = CreateCard(list_, 0, y, card_width, 0, 10);
                 lv_obj_t* label =
-                    CreateLabel(list_, row.label.c_str(), &launcher_font_14, kColorAccent);
-                lv_obj_set_pos(label, 0, y + 4);
-                y += 24;
+                    CreateLabel(card, row.label.c_str(), &launcher_font_14, kColorAccent);
+                lv_obj_set_pos(label, 10, 4);
+                CreateGradientLine(card, 10, 24, card_width - 20, 1, kSectionRule);
+                row_y = 30;
                 continue;
             }
             lv_obj_t* label =
-                CreateLabel(list_, row.label.c_str(), &launcher_font_14, kColorTextDim);
-            lv_obj_set_pos(label, 0, y);
+                CreateLabel(card, row.label.c_str(), &launcher_font_14, kColorTextDim);
+            lv_obj_set_pos(label, 10, row_y);
             lv_obj_set_width(label, label_width);
-            lv_obj_t* text = CreateLabel(list_, row.value.c_str(), &launcher_font_14, kColorText);
-            lv_obj_set_pos(text, value_x, y);
-            lv_obj_set_width(text, value_width);
+            lv_obj_t* text = CreateLabel(card, row.value.c_str(), &launcher_font_14, kColorText);
+            lv_obj_set_pos(text, 10 + label_width, row_y);
+            lv_obj_set_width(text, card_width - 20 - label_width);
             lv_label_set_long_mode(text, LV_LABEL_LONG_WRAP);
             lv_obj_update_layout(text);
             const int height = lv_obj_get_height(text);
-            y += (height > 18 ? height : 18) + 2;
+            row_y += (height > 18 ? height : 18) + 2;
         }
+        CloseCard();
         lv_obj_t* hint =
             CreateLabel(list_, "BOOT 短按或串口 r 刷新", &launcher_font_14, kColorTextDim);
-        lv_obj_set_pos(hint, 0, y + 8);
-        y += 30;
+        lv_obj_set_pos(hint, 0, y + 2);
+        y += 24;
         lv_obj_set_height(list_, y);
     }
 

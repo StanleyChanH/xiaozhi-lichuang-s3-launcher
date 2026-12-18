@@ -41,6 +41,8 @@ constexpr int kMaxChunksPerTick = 6;
 class RecorderApp : public LauncherApp {
 public:
     const char* name() const override { return "录音机"; }
+    const char* icon() const override { return LAUNCHER_ICON_MICROPHONE; }
+    uint32_t accent() const override { return launcher_ui::kNeonCoral; }
     const char* description() const override { return "麦克风录音 5 秒后用喇叭回放，显示实时电平"; }
 
 protected:
@@ -69,9 +71,9 @@ protected:
         lv_label_set_long_mode(state_label_, LV_LABEL_LONG_WRAP);
 
         CreateButton(content_, "录音", kButtonRecord, 12, content_height_ - 40, 100, 32,
-                     kColorSurfaceActive);
+                     kColorAccent);
         CreateButton(content_, "播放", kButtonPlay, 124, content_height_ - 40, 100, 32,
-                     kColorSurfaceActive);
+                     kColorAccent);
     }
 
     void OnEvent(const LauncherEvent& event) override {
@@ -119,10 +121,12 @@ private:
     void BuildMeter(int y, const char* caption) {
         using namespace launcher_ui;
         lv_obj_t* label = CreateLabel(content_, caption, &launcher_font_14, kColorTextDim);
-        lv_obj_set_pos(label, 12, y + 1);
+        lv_obj_set_pos(label, 12, y - 1);
         lv_obj_set_width(label, 70);
-        lv_obj_t* background = CreatePanel(content_, 84, y, kMeterFullWidth, 16, kColorSurface, 4);
-        meters_.push_back(CreatePanel(background, 0, 0, 1, 16, kColorSuccess, 4));
+        lv_obj_t* background =
+            CreatePanel(content_, 84, y, kMeterFullWidth, 12, kColorSurfaceActive, 6);
+        SetOutline(background, kColorAccent, kOutlineOpacity, 1);
+        meters_.push_back(CreatePanel(background, 0, 0, 1, 12, kColorSuccess, 6));
     }
 
     void SetStateLabel(const char* text) {

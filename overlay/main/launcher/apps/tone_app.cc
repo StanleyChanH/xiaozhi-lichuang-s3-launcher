@@ -72,6 +72,8 @@ constexpr int64_t kLabelIntervalUs = 100 * 1000;
 class ToneApp : public LauncherApp {
 public:
     const char* name() const override { return "音调播放"; }
+    const char* icon() const override { return LAUNCHER_ICON_MUSIC; }
+    uint32_t accent() const override { return launcher_ui::kNeonLime; }
     const char* description() const override { return "喇叭播放单音、扫频和小星星旋律"; }
 
 protected:
@@ -86,9 +88,9 @@ protected:
         lv_obj_set_pos(note_label_, 12, 50);
 
         mode_button_ =
-            CreateButton(content_, "", kButtonMode, 12, 76, 140, 30, kColorSurfaceActive);
-        CreateButton(content_, "-", kButtonDown, 12, 114, 64, 30, kColorSurfaceActive);
-        CreateButton(content_, "+", kButtonUp, 84, 114, 68, 30, kColorSurfaceActive);
+            CreateButton(content_, "", kButtonMode, 12, 76, 140, 30, kColorAccent);
+        CreateButton(content_, "-", kButtonDown, 12, 114, 64, 30, kColorAccent);
+        CreateButton(content_, "+", kButtonUp, 84, 114, 68, 30, kColorAccent);
         UpdateModeButton();
 
         lv_obj_t* caption = CreateLabel(content_, "音量", &launcher_font_14, kColorTextDim);
@@ -96,9 +98,7 @@ protected:
         lv_obj_t* slider = lv_slider_create(content_);
         lv_obj_set_pos(slider, 60, content_height_ - 40);
         lv_obj_set_size(slider, 180, 12);
-        lv_obj_set_style_bg_color(slider, lv_color_hex(kColorSurfaceActive), LV_PART_MAIN);
-        lv_obj_set_style_bg_color(slider, lv_color_hex(kColorAccent), LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(slider, lv_color_hex(kColorText), LV_PART_KNOB);
+        StyleSlider(slider, kColorAccent);
         lv_slider_set_range(slider, 0, 100);
         lv_slider_set_value(slider, 60, LV_ANIM_OFF);
         lv_obj_add_event_cb(slider, OnVolumeChanged, LV_EVENT_VALUE_CHANGED, this);

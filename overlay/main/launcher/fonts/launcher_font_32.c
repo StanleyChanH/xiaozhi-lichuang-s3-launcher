@@ -4,7 +4,7 @@
 /*******************************************************************************
  * Size: 32 px
  * Bpp: 4
- * Opts: --font D:\esp\xiaozhi-esp32\managed_components\lvgl__lvgl\scripts\built_in_font\SourceHanSansSC-Normal.otf --bpp 4 --size 32 --format lvgl --no-compress --lv-include lvgl.h -o D:\esp\xiaozhi-esp32\main\launcher\fonts\launcher_font_32.c --lv-font-name launcher_font_32 -r 0x20-0x7E
+ * Opts: --bpp 4 --size 32 --format lvgl --no-compress --lv-include lvgl.h --font D:\esp\xiaozhi-esp32\managed_components\lvgl__lvgl\scripts\built_in_font\SourceHanSansSC-Normal.otf -r 0x20-0x7E -o D:\esp\xiaozhi-esp32\main\launcher\fonts\launcher_font_32.c --lv-font-name launcher_font_32
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

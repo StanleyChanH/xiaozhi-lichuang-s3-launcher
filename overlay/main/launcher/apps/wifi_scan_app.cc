@@ -96,6 +96,8 @@ int SignalBars(int rssi) {
 class WifiScanApp : public LauncherApp {
 public:
     const char* name() const override { return "Wi-Fi 扫描"; }
+    const char* icon() const override { return LAUNCHER_ICON_WIFI; }
+    uint32_t accent() const override { return launcher_ui::kColorAccent; }
     const char* description() const override { return "扫描附近热点，按信号强度显示信道和电平"; }
 
 protected:
@@ -103,18 +105,20 @@ protected:
         using namespace launcher_ui;
         status_label_ = CreateLabel(content_, "", &launcher_font_14, kColorAccent);
         lv_obj_set_pos(status_label_, 12, 5);
-        lv_obj_set_width(status_label_, content_width_ - 24);
+        lv_obj_set_size(status_label_, content_width_ - 24, 20);
         lv_label_set_long_mode(status_label_, LV_LABEL_LONG_DOT);
 
         scroll_ = CreatePanel(content_, 0, kListTop, content_width_,
                               content_height_ - kListTop - kBottomAreaHeight, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(scroll_, LV_OPA_TRANSP, 0);
         lv_obj_add_flag(scroll_, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_scroll_dir(scroll_, LV_DIR_VER);
         lv_obj_set_scrollbar_mode(scroll_, LV_SCROLLBAR_MODE_AUTO);
         list_ = CreatePanel(scroll_, 0, 0, content_width_ - 8, 0, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(list_, LV_OPA_TRANSP, 0);
 
         scan_button_ = CreateButton(content_, "扫描", kButtonScan, content_width_ - 104,
-                                    content_height_ - 34, 96, 30, kColorSurfaceActive);
+                                    content_height_ - 34, 96, 30, kColorAccent);
         legend_ = CreateLabel(content_, "黄色为开放网络", &launcher_font_14, kColorTextDim);
         lv_obj_set_pos(legend_, 12, content_height_ - 28);
 
@@ -191,10 +195,10 @@ private:
 
         char status[80];
         if (records.empty()) {
-            snprintf(status, sizeof(status), "未发现热点，用时 %d 秒。BOOT 短按重新扫描",
+            snprintf(status, sizeof(status), "未发现热点，用时 %d 秒",
                      static_cast<int>(elapsed_ms / 1000));
         } else {
-            snprintf(status, sizeof(status), "发现 %u 个热点，用时 %d 秒。BOOT 短按重新扫描",
+            snprintf(status, sizeof(status), "发现 %u 个热点，用时 %d 秒，BOOT 短按重扫",
                      static_cast<unsigned>(records.size()), static_cast<int>(elapsed_ms / 1000));
         }
         launcher_ui::LvglLock lock;
@@ -212,7 +216,8 @@ private:
             for (int bar = 0; bar < bars; bar++) {
                 const int bar_height = 4 + bar * 4;
                 CreatePanel(list_, 10 + bar * 5, y + kRowHeight / 2 + 5 - bar_height, 3, bar_height,
-                            kColorSuccess, 0);
+                            bars >= 3 ? kColorSuccess : bars == 2 ? kColorWarning : kColorDanger,
+                            0);
             }
             std::string ssid =
                 ap.ssid[0] == '\0' ? "(隐藏网络)" : reinterpret_cast<const char*>(ap.ssid);

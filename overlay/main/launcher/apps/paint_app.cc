@@ -18,8 +18,8 @@ enum PaintButton {
     kButtonColor,
 };
 
-constexpr uint32_t kBrushColors[] = {0xF1F5F9, 0xF87171, 0x4ADE80, 0x38BDF8,
-                                     0xFBBF24, 0xF472B6, 0xFB923C};
+constexpr uint32_t kBrushColors[] = {0xEAF6FF, 0xFF5D73, 0x3DF5A0, 0x2DE0FF,
+                                     0xFFC53D, 0xFF6EC7, 0xFF9F43};
 constexpr int kBrushColorCount = static_cast<int>(sizeof(kBrushColors) / sizeof(kBrushColors[0]));
 constexpr int kBrushRadius = 2;
 constexpr int kBarHeight = 34;
@@ -28,6 +28,8 @@ constexpr int kBarHeight = 34;
 class PaintApp : public LauncherApp {
 public:
     const char* name() const override { return "触摸画板"; }
+    const char* icon() const override { return LAUNCHER_ICON_BRUSH; }
+    uint32_t accent() const override { return launcher_ui::kNeonPink; }
     const char* description() const override {
         return "手指在屏幕上画线，检验电容触摸的定位和划动";
     }
@@ -49,14 +51,14 @@ protected:
         lv_canvas_set_buffer(canvas_, buffer_, content_width_, canvas_height_,
                              LV_COLOR_FORMAT_RGB565);
         lv_obj_set_pos(canvas_, 0, 0);
-        lv_canvas_fill_bg(canvas_, lv_color_hex(0x000000), LV_OPA_COVER);
+        lv_canvas_fill_bg(canvas_, lv_color_hex(kColorBackground), LV_OPA_COVER);
         lv_obj_add_event_cb(canvas_, OnCanvasEvent, LV_EVENT_PRESSED, this);
         lv_obj_add_event_cb(canvas_, OnCanvasEvent, LV_EVENT_PRESSING, this);
         lv_obj_add_event_cb(canvas_, OnCanvasEvent, LV_EVENT_RELEASED, this);
 
         lv_obj_t* bar = CreatePanel(content_, 0, canvas_height_ + 4, content_width_, kBarHeight,
                                     kColorBackground, 0);
-        CreateButton(bar, "清屏", kButtonClear, 6, 4, 96, kBarHeight - 8, kColorSurfaceActive);
+        CreateButton(bar, "清屏", kButtonClear, 6, 4, 96, kBarHeight - 8, kColorAccent);
         color_button_ =
             CreateButton(bar, "", kButtonColor, 110, 4, 120, kBarHeight - 8, kColorSurfaceActive);
         // The text sits right of a swatch showing the brush colour.
@@ -85,7 +87,8 @@ protected:
         launcher_ui::LvglLock lock;
         if (clear || clear_key) {
             if (canvas_ != nullptr) {
-                lv_canvas_fill_bg(canvas_, lv_color_hex(0x000000), LV_OPA_COVER);
+                lv_canvas_fill_bg(canvas_, lv_color_hex(launcher_ui::kColorBackground),
+                                  LV_OPA_COVER);
             }
         } else {
             color_index_ = (color_index_ + 1) % kBrushColorCount;

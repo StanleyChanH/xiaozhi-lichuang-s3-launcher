@@ -28,6 +28,8 @@ constexpr int64_t kApplyIntervalUs = 150 * 1000;
 class BacklightApp : public LauncherApp {
 public:
     const char* name() const override { return "背光显示"; }
+    const char* icon() const override { return LAUNCHER_ICON_SUN; }
+    uint32_t accent() const override { return launcher_ui::kNeonAmber; }
     const char* description() const override { return "调节背光亮度，显示彩条、灰阶测试图"; }
 
     bool IsAvailable() override { return Board::GetInstance().GetBacklight() != nullptr; }
@@ -50,9 +52,7 @@ protected:
         slider_ = lv_slider_create(content_);
         lv_obj_set_pos(slider_, 58, y + 5);
         lv_obj_set_size(slider_, 170, 12);
-        lv_obj_set_style_bg_color(slider_, lv_color_hex(kColorSurfaceActive), LV_PART_MAIN);
-        lv_obj_set_style_bg_color(slider_, lv_color_hex(kColorAccent), LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(slider_, lv_color_hex(kColorText), LV_PART_KNOB);
+        StyleSlider(slider_, kColorAccent);
         lv_slider_set_range(slider_, 5, 100);
         lv_slider_set_value(slider_, backlight_->brightness(), LV_ANIM_OFF);
         lv_obj_add_event_cb(slider_, OnSliderChanged, LV_EVENT_VALUE_CHANGED, this);
@@ -61,7 +61,7 @@ protected:
         lv_obj_set_pos(value_label_, 236, y + 8);
         UpdateValueLabel();
 
-        CreateButton(content_, "测试图", kButtonPattern, 10, y + 26, 96, 28, kColorSurfaceActive);
+        CreateButton(content_, "测试图", kButtonPattern, 10, y + 26, 96, 28, kColorAccent);
         pattern_label_ =
             CreateLabel(content_, kPatternNames[pattern_], &launcher_font_14, kColorAccent);
         lv_obj_set_pos(pattern_label_, 116, y + 33);

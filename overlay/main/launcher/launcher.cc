@@ -33,15 +33,34 @@ namespace {
 
 // Index of the "start Xiaozhi" entry, which is always first.
 constexpr int kXiaozhiIndex = 0;
-constexpr int kColumns = 3;
-constexpr int kTileWidth = 96;
-constexpr int kTileHeight = 40;
-constexpr int kTileGap = 6;
-constexpr int kFooterHeight = 22;
+// Landscape 320x240. Under the header: a tall card for Xiaozhi on the left, two columns of
+// application tiles as tall as it on the right, and the footer underneath.
+constexpr int kHeaderHeight = 28;
+constexpr int kContentTop = kHeaderHeight + 3;
+constexpr int kFooterHeight = 24;
+constexpr int kMargin = 6;
+constexpr int kCardWidth = 92;
+constexpr int kTileColumns = 2;
+constexpr int kTileWidth = 103;
+constexpr int kTileHeight = 33;
+constexpr int kTileGap = 4;
+constexpr int kRows = 5;
+// The first rows of tiles sit next to the icon and name of the Xiaozhi card; the rows after
+// them, next to its readout.
+constexpr int kCardRows = 2;
+constexpr int kCardHeight = kRows * kTileHeight + (kRows - 1) * kTileGap;
+constexpr int kGridLeft = kMargin + kCardWidth + kTileGap;
+
 // A number typed on the console is complete once no further digit arrives in this time.
 constexpr int kTypedNumberWaitMs = 700;
 // How often the menu asks for a fresh battery sample.
 constexpr int64_t kStatusPeriodUs = 5 * 1000 * 1000;
+
+// The Xiaozhi card: light falling from its top, and the scan line that sweeps it.
+constexpr launcher_ui::Gradient kSheen{true, launcher_ui::kColorAccent, launcher_ui::kColorViolet,
+                                       0x4D, 0x2E};
+constexpr launcher_ui::Gradient kScan{true, launcher_ui::kColorAccent, launcher_ui::kColorAccent,
+                                      0x00, 0x73};
 
 std::atomic<bool> g_active{false};
 QueueHandle_t g_queue = nullptr;
@@ -49,25 +68,26 @@ QueueHandle_t g_queue = nullptr;
 struct MenuItem {
     const char* name;
     const char* description;
+    const char* icon;
+    uint32_t color;
 };
 
-// Battery indicator in the title bar: an outline whose fill shows the level, then the
-// percentage. Hidden while the board has no fuel gauge.
+// Battery indicator in the header: an outline whose fill shows the level, then the
+// percentage, with a bolt while charging. Hidden while the board has no fuel gauge.
 class BatteryIndicator {
 public:
     // All methods are called with the LVGL mutex held.
     explicit BatteryIndicator(lv_obj_t* parent) {
         using namespace launcher_ui;
-        root_ = CreatePanel(parent, 0, 0, kWidth, kHeight, kColorSurface, 0);
+        root_ = CreatePanel(parent, 0, 0, kWidth, kHeight, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(root_, LV_OPA_TRANSP, 0);
+        // The body shows as the frame; the fill sits one pixel inside it.
         body_ = CreatePanel(root_, 0, (kHeight - kBodyHeight) / 2, kBodyWidth, kBodyHeight,
-                            kColorSurface, 2);
-        lv_obj_set_style_border_color(body_, lv_color_hex(kColorTextDim), 0);
-        lv_obj_set_style_border_width(body_, 1, 0);
-        lv_obj_set_style_border_opa(body_, LV_OPA_COVER, 0);
-        fill_ = CreatePanel(body_, 0, 0, 0, kBodyHeight - 4, kColorText, 1);
-        CreatePanel(root_, kBodyWidth, kHeight / 2 - 2, 2, 4, kColorTextDim, 0);
+                            kColorSurfaceActive, 2);
+        fill_ = CreatePanel(body_, 1, 1, 0, kBodyHeight - 2, kColorText, 1);
+        CreatePanel(root_, kBodyWidth, kHeight / 2 - 2, 2, 4, kColorAccent, 0);
         text_ = CreateLabel(root_, "", &launcher_font_14, kColorText);
-        lv_obj_set_pos(text_, kBodyWidth + 6, 0);
+        lv_obj_set_pos(text_, kBodyWidth + 5, kHeight / 2 - kTextHeight / 2);
         Hide();
     }
 
@@ -84,9 +104,8 @@ public:
     void Set(const LauncherBatteryStatus& status) {
         using namespace launcher_ui;
         const int level = std::clamp(status.percent, 0, 100);
-        // Inside the 1 px border; a nearly empty battery keeps a visible sliver.
-        const int inner = kBodyWidth - 4;
-        lv_obj_set_width(fill_, level == 0 ? 0 : std::max(inner * level / 100, 2));
+        // A nearly empty battery keeps a visible sliver.
+        lv_obj_set_width(fill_, level == 0 ? 0 : std::max((kBodyWidth - 2) * level / 100, 2));
         uint32_t color = kColorText;
         if (status.charging) {
             color = kColorSuccess;
@@ -97,16 +116,21 @@ public:
         }
         lv_obj_set_style_bg_color(fill_, lv_color_hex(color), 0);
         lv_obj_set_style_text_color(text_, lv_color_hex(color), 0);
-        char text[8];
-        snprintf(text, sizeof(text), "%d%%", level);
+        char text[16];
+        if (status.charging) {
+            snprintf(text, sizeof(text), LAUNCHER_ICON_BOLT "%d%%", level);
+        } else {
+            snprintf(text, sizeof(text), "%d%%", level);
+        }
         lv_label_set_text(text_, text);
     }
 
 private:
     static constexpr int kBodyWidth = 20;
     static constexpr int kBodyHeight = 10;
-    static constexpr int kWidth = kBodyWidth + 6 + 38;
+    static constexpr int kTextHeight = 20;  // line height of launcher_font_14
     static constexpr int kHeight = 14;
+    static constexpr int kWidth = kBodyWidth + 5 + 52;
 
     lv_obj_t* root_ = nullptr;
     lv_obj_t* body_ = nullptr;
@@ -114,24 +138,37 @@ private:
     lv_obj_t* text_ = nullptr;
 };
 
-// Returns the highlight step for a navigation key, or 0 when the key is not one.
-// Vim-style hjkl work everywhere; the arrow keys arrive as ESC [ A/B/C/D.
-int NavigationStep(int key) {
+struct Slot {
+    int row;
+    int column;
+};
+
+// Tile coordinates of a menu entry. The Xiaozhi card is column 0.
+Slot SlotOf(int index) {
+    if (index == kXiaozhiIndex) {
+        return {0, 0};
+    }
+    return {(index - 1) / kTileColumns, 1 + (index - 1) % kTileColumns};
+}
+
+// Direction of a navigation key as a step in the grid. Vim-style hjkl work everywhere; the
+// arrow keys arrive as ESC [ A/B/C/D.
+Slot NavigationStep(int key) {
     switch (key) {
         case 'k':
         case 'A':  // arrow up
-            return -kColumns;
+            return {-1, 0};
         case 'j':
         case 'B':  // arrow down
-            return kColumns;
+            return {1, 0};
         case 'h':
         case 'D':  // arrow left
-            return -1;
+            return {0, -1};
         case 'l':
         case 'C':  // arrow right
-            return 1;
+            return {0, 1};
         default:
-            return 0;
+            return {0, 0};
     }
 }
 
@@ -143,8 +180,9 @@ void TileEventHandler(lv_event_t* event) {
     LauncherPostEvent(LauncherEventType::TouchButton, kLauncherButtonUser + index);
 }
 
-// Grid of tiles with a footer describing the highlighted entry. Touching a tile runs it;
-// the BOOT button moves the highlight (click) and confirms (long press).
+// The Xiaozhi card, the tiles of the applications and a footer describing the highlighted
+// entry. Touching one of them runs it; the BOOT button moves the highlight (click) and
+// confirms (long press).
 class Menu {
 public:
     explicit Menu(std::vector<MenuItem> items) : items_(std::move(items)) {}
@@ -158,19 +196,25 @@ public:
         }
         lv_obj_remove_flag(root_, LV_OBJ_FLAG_HIDDEN);
         SetHighlight(highlight_);
+        StartScan();
     }
     void Hide() {
         if (root_ != nullptr) {
             lv_obj_add_flag(root_, LV_OBJ_FLAG_HIDDEN);
+            StopScan();
         }
     }
 
     void Destroy() {
         if (root_ != nullptr) {
+            StopScan();
             lv_obj_delete(root_);
             root_ = nullptr;
+            hero_ = nullptr;
+            scan_ = nullptr;
             footer_ = nullptr;
             tiles_.clear();
+            frame_.clear();
         }
     }
 
@@ -196,14 +240,15 @@ public:
             }
             if (event.type == LauncherEventType::StatusTick) {
                 launcher_ui::LvglLock lock;
-                UpdateBattery();
+                UpdateStatus();
                 continue;
             }
             const int number = typed;
             typed = -1;
             switch (event.type) {
                 case LauncherEventType::ButtonClick:
-                    MoveHighlight(1);
+                    // The button walks through every entry in order.
+                    StepHighlight((highlight_ + 1) % count());
                     break;
                 case LauncherEventType::ButtonLongPress:
                     return highlight_;
@@ -249,18 +294,74 @@ public:
     }
 
 private:
+    static constexpr int kStatusRows = 3;
+
     int count() const { return static_cast<int>(items_.size()); }
+
+    // Entry reached from `index` by one step in the grid, wrapping around its edges; -1 when
+    // nothing is there. Below the Xiaozhi card there is nothing to select: sideways moves
+    // headed there go to the other tile of the row, up and down moves to the column beside the
+    // card.
+    int Neighbour(int index, Slot step) const {
+        const Slot slot = SlotOf(index);
+        int row = slot.row;
+        int column = slot.column;
+        if (step.row != 0) {
+            // Down from the Xiaozhi card means below it.
+            row = index == kXiaozhiIndex && step.row > 0
+                      ? kCardRows
+                      : (row + step.row + kRows) % kRows;
+        } else if (step.column != 0) {
+            column = (column + step.column + kTileColumns + 1) % (kTileColumns + 1);
+        } else {
+            return index;
+        }
+        if (column == 0 && row >= kCardRows) {
+            column = step.row != 0 ? 1 : kTileColumns + 1 - slot.column;
+        }
+        for (int candidate = 0; candidate < count(); candidate++) {
+            const Slot place = SlotOf(candidate);
+            if (place.column == column &&
+                (place.row == row || (candidate == kXiaozhiIndex && row < kCardRows))) {
+                return candidate;
+            }
+        }
+        return -1;
+    }
 
     // LVGL mutex held. The gauge needs a moment after boot before it answers, hence the
     // periodic refresh rather than a single check.
-    void UpdateBattery() {
+    void UpdateStatus() {
+        using namespace launcher_ui;
         LauncherBatteryStatus status;
-        if (LauncherBattery::GetInstance().Read(status)) {
+        const bool has_gauge = LauncherBattery::GetInstance().Read(status);
+        char text[24];
+        if (has_gauge) {
+            const int level = std::clamp(status.percent, 0, 100);
             battery_->Set(status);
             battery_->Show();
+            if (status.charging) {
+                snprintf(text, sizeof(text), "%d%% " LAUNCHER_ICON_BOLT, level);
+            } else {
+                snprintf(text, sizeof(text), "%d%%", level);
+            }
+            SetStatus(0, text, status.charging ? kColorSuccess : kColorText);
+            snprintf(text, sizeof(text), "%d.%02d V", status.millivolts / 1000,
+                     status.millivolts % 1000 / 10);
+            SetStatus(1, text, kColorText);
         } else {
             battery_->Hide();
+            SetStatus(0, "—", kColorTextDim);
+            SetStatus(1, "—", kColorTextDim);
         }
+        snprintf(text, sizeof(text), "%u KB",
+                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+        SetStatus(2, text, kColorText);
+    }
+
+    void SetStatus(int row, const char* text, uint32_t color) {
+        lv_label_set_text(values_[row], text);
+        lv_obj_set_style_text_color(values_[row], lv_color_hex(color), 0);
     }
 
     // Builds the menu once; it is hidden and shown again around each application.
@@ -270,89 +371,173 @@ private:
         const int height = lv_display_get_vertical_resolution(lv_display_get_default());
 
         root_ = CreatePanel(lv_screen_active(), 0, 0, width, height, kColorBackground, 0);
-        lv_obj_t* header = CreatePanel(root_, 0, 0, width, kTitleBarHeight, kColorSurface, 0);
-        lv_obj_t* title = CreateLabel(header, "实战派启动器", &launcher_font_14, kColorText);
-        lv_obj_align(title, LV_ALIGN_LEFT_MID, 8, 0);
+        CreateBackground(root_);
+
+        // Header: title, battery, version, and the neon rule.
+        lv_obj_t* header = CreatePanel(root_, 0, 0, width, kHeaderHeight, kColorBackground, 0);
+        lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
+        CreatePanel(header, 8, (kHeaderHeight - 14) / 2, 3, 14, kColorAccent, 1);
+        lv_obj_t* title = CreateLabel(header, "实战派启动器", &launcher_font_20, kColorText);
+        lv_obj_align(title, LV_ALIGN_LEFT_MID, 16, -1);
         char version[40];
         snprintf(version, sizeof(version), "v%s", esp_app_get_description()->version);
         lv_obj_t* version_label = CreateLabel(header, version, &launcher_font_14, kColorTextDim);
         lv_obj_align(version_label, LV_ALIGN_RIGHT_MID, -8, 0);
-
         battery_ = std::make_unique<BatteryIndicator>(header);
         lv_obj_align_to(battery_->root(), version_label, LV_ALIGN_OUT_LEFT_MID, -12, 0);
-        UpdateBattery();
+        CreateGradientLine(root_, 0, kHeaderHeight - 1, width, 1, kHeaderRule);
 
-        lv_obj_t* grid = lv_obj_create(root_);
-        lv_obj_set_style_bg_opa(grid, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(grid, 0, 0);
-        lv_obj_set_style_radius(grid, 0, 0);
-        lv_obj_set_style_pad_all(grid, kTileGap, 0);
-        lv_obj_set_style_pad_gap(grid, kTileGap, 0);
-        lv_obj_set_pos(grid, 0, kTitleBarHeight);
-        lv_obj_set_size(grid, width, height - kTitleBarHeight - kFooterHeight);
-        lv_obj_set_scroll_dir(grid, LV_DIR_VER);
-        lv_obj_set_scrollbar_mode(grid, LV_SCROLLBAR_MODE_AUTO);
-        lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-        lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-        for (int index = 0; index < count(); index++) {
-            const bool is_xiaozhi = index == kXiaozhiIndex;
-            lv_obj_t* tile = lv_button_create(grid);
-            lv_obj_set_size(tile, kTileWidth, kTileHeight);
-            lv_obj_set_style_bg_color(tile, lv_color_hex(is_xiaozhi ? 0x0E7490 : kColorSurface), 0);
-            lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(tile, 10, 0);
-            // The highlight is the only frame the tiles ever show.
-            lv_obj_set_style_outline_width(tile, 0, 0);
-            lv_obj_set_style_shadow_width(tile, 0, 0);
-            lv_obj_set_style_border_color(tile, lv_color_hex(kColorAccent), 0);
-            lv_obj_set_style_border_opa(tile, LV_OPA_TRANSP, 0);
-            lv_obj_set_style_border_width(tile, 3, 0);
-            lv_obj_t* label = CreateLabel(tile, items_[index].name, &launcher_font_20, kColorText);
-            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-            lv_obj_center(label);
-            lv_obj_add_event_cb(tile, TileEventHandler, LV_EVENT_CLICKED,
-                                reinterpret_cast<void*>(static_cast<intptr_t>(index)));
-            tiles_.push_back(tile);
+        BuildHero();
+        // The readout lives on the Xiaozhi card, so it can only be filled in after it.
+        UpdateStatus();
+        for (int index = kXiaozhiIndex + 1; index < count(); index++) {
+            BuildTile(index);
         }
 
-        footer_ = CreateLabel(root_, "", &launcher_font_14, kColorTextDim);
-        lv_obj_set_pos(footer_, 6, height - kFooterHeight + 3);
-        lv_obj_set_size(footer_, width - 12, kFooterHeight - 3);
+        // Footer: what the highlighted entry does.
+        lv_obj_t* footer =
+            CreatePanel(root_, 0, height - kFooterHeight, width, kFooterHeight, kColorSurface, 0);
+        lv_obj_set_style_bg_opa(footer, kCardOpacity, 0);
+        CreatePanel(footer, 8, (kFooterHeight - 12) / 2, 3, 12, kColorAccent, 1);
+        footer_ = CreateLabel(footer, "", &launcher_font_14, kColorTextDim);
+        lv_obj_set_pos(footer_, 17, 2);
+        lv_obj_set_size(footer_, width - 25, kFooterHeight - 2);
         lv_label_set_long_mode(footer_, LV_LABEL_LONG_CLIP);
-        lv_obj_set_style_text_align(footer_, LV_TEXT_ALIGN_CENTER, 0);
+    }
+
+    // Xiaozhi: the largest card, with corner marks around its icon and name and the state of
+    // the board read out below them.
+    void BuildHero() {
+        using namespace launcher_ui;
+        const MenuItem& item = items_[kXiaozhiIndex];
+        hero_ = CreateCard(root_, kMargin, kContentTop, kCardWidth, kCardHeight, 12);
+        lv_obj_set_style_bg_grad(hero_, GetGradient(kSheen), 0);
+        lv_obj_set_style_bg_opa(hero_, LV_OPA_COVER, 0);  // the gradient's stops carry the opacity
+
+        const int inset = 4, length = 12, thick = 2;
+        const int right = kCardWidth - inset - thick;
+        const int bottom = kCardHeight - inset - thick;
+        auto mark = [&](int x, int y, int w, int h) {
+            frame_.push_back(CreatePanel(hero_, x, y, w, h, item.color, 0));
+        };
+        mark(inset, inset, length, thick);
+        mark(inset, inset, thick, length);
+        mark(right + thick - length, inset, length, thick);
+        mark(right, inset, thick, length);
+        mark(inset, bottom + thick - length, thick, length);
+        mark(inset, bottom, length, thick);
+        mark(right, bottom + thick - length, thick, length);
+        mark(right + thick - length, bottom, length, thick);
+
+        lv_obj_t* icon = CreateLabel(hero_, item.icon, &launcher_font_48, item.color);
+        lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 4);
+        lv_obj_t* title = CreateLabel(hero_, item.name, &launcher_font_20, kColorText);
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 50);
+        lv_obj_t* subtitle = CreateLabel(hero_, "语音助手", &launcher_font_14, kColorTextDim);
+        lv_obj_align(subtitle, LV_ALIGN_TOP_MID, 0, 78);
+        CreateGradientLine(hero_, 8, 101, kCardWidth - 16, 1, kSectionRule);
+
+        const char* labels[kStatusRows] = {"电量", "电压", "内存"};
+        for (int row = 0; row < kStatusRows; row++) {
+            const int y = 107 + row * 19;
+            lv_obj_t* label = CreateLabel(hero_, labels[row], &launcher_font_14, kColorTextDim);
+            lv_obj_set_pos(label, 9, y);
+            values_[row] = CreateLabel(hero_, "", &launcher_font_14, kColorText);
+            lv_obj_set_pos(values_[row], 36, y);
+            lv_obj_set_width(values_[row], kCardWidth - 6 - 36);
+            lv_label_set_long_mode(values_[row], LV_LABEL_LONG_CLIP);
+            lv_obj_set_style_text_align(values_[row], LV_TEXT_ALIGN_RIGHT, 0);
+        }
+        scan_ = CreateGradientLine(hero_, 8, 6, kCardWidth - 16, 16, kScan);
+    }
+
+    // One application: its icon in its own neon colour, then its name.
+    void BuildTile(int index) {
+        using namespace launcher_ui;
+        const MenuItem& item = items_[index];
+        const Slot slot = SlotOf(index);
+        lv_obj_t* tile = CreateButton(root_, "", kLauncherButtonUser + index,
+                                      kGridLeft + (slot.column - 1) * (kTileWidth + kTileGap),
+                                      kContentTop + slot.row * (kTileHeight + kTileGap), kTileWidth,
+                                      kTileHeight, kColorSurface);
+        lv_obj_set_style_bg_opa(tile, 0x99, 0);
+        SetOutline(tile, item.color, 0x40, 1);
+        // CJK glyphs sit a little below the line's centre, icon glyphs a little above it.
+        lv_obj_t* icon = CreateLabel(tile, item.icon, &launcher_font_20, item.color);
+        lv_obj_align(icon, LV_ALIGN_LEFT_MID, 7, 1);
+        lv_obj_t* name = CreateLabel(tile, item.name, &launcher_font_14, kColorText);
+        lv_obj_align(name, LV_ALIGN_LEFT_MID, 34, -1);
+        tiles_.push_back(tile);
     }
 
     // LVGL mutex held.
     void SetHighlight(int index) {
+        using namespace launcher_ui;
         highlight_ = index;
+        const MenuItem& item = items_[index];
         for (size_t i = 0; i < tiles_.size(); i++) {
-            const bool highlighted = static_cast<int>(i) == index;
-            lv_obj_set_style_border_opa(tiles_[i], highlighted ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+            const bool on = static_cast<int>(i) + 1 == index;
+            SetOutline(tiles_[i], on ? items_[i + 1].color : kColorAccent,
+                       on ? LV_OPA_COVER : 0x40, on ? 2 : 1);
+            lv_obj_set_style_bg_opa(tiles_[i], on ? 0xE6 : 0x99, 0);
         }
-        if (index >= 0 && index < static_cast<int>(tiles_.size())) {
-            lv_obj_scroll_to_view(tiles_[index], LV_ANIM_OFF);
+        // The Xiaozhi card is the tile of the first entry.
+        const bool on = index == kXiaozhiIndex;
+        SetOutline(hero_, item.color, on ? LV_OPA_COVER : kOutlineOpacity, on ? 2 : 1);
+        for (lv_obj_t* part : frame_) {
+            lv_obj_set_style_bg_opa(part, on ? LV_OPA_COVER : 0x59, 0);
         }
-        lv_label_set_text(footer_, items_[index].description);
+        lv_label_set_text(footer_, item.description);
     }
 
-    void MoveHighlight(int step) {
-        if (step == 0) {
-            return;
+    void MoveHighlight(Slot step) {
+        const int index = Neighbour(highlight_, step);
+        if (index >= 0 && index != highlight_) {
+            StepHighlight(index);
         }
-        int index = (highlight_ + step) % count();
-        if (index < 0) {
-            index += count();
-        }
+    }
+
+    void StepHighlight(int index) {
         launcher_ui::LvglLock lock;
         SetHighlight(index);
     }
 
+    // A faint line sweeps the Xiaozhi card every few seconds: a strip of a hundred or so
+    // pixels per frame, so the display stays responsive.
+    static void ScanStep(void* object, int32_t value) {
+        lv_obj_set_y(static_cast<lv_obj_t*>(object), value);
+    }
+
+    void StartScan() {
+        if (scan_ == nullptr) {
+            return;
+        }
+        lv_anim_t animation;
+        lv_anim_init(&animation);
+        lv_anim_set_var(&animation, scan_);
+        lv_anim_set_exec_cb(&animation, ScanStep);
+        lv_anim_set_values(&animation, 2, kCardHeight - 20);
+        lv_anim_set_duration(&animation, 3400);
+        lv_anim_set_repeat_count(&animation, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_repeat_delay(&animation, 600);
+        lv_anim_start(&animation);
+    }
+
+    void StopScan() {
+        if (scan_ != nullptr) {
+            lv_anim_delete(scan_, ScanStep);
+        }
+    }
+
     std::vector<MenuItem> items_;
     std::vector<lv_obj_t*> tiles_;
+    std::vector<lv_obj_t*> frame_;  // corner marks of the Xiaozhi card
     std::unique_ptr<BatteryIndicator> battery_;
     lv_obj_t* root_ = nullptr;
+    lv_obj_t* hero_ = nullptr;
+    lv_obj_t* scan_ = nullptr;
     lv_obj_t* footer_ = nullptr;
+    lv_obj_t* values_[kStatusRows] = {};
     int highlight_ = kXiaozhiIndex;
 };
 
@@ -499,12 +684,13 @@ void Launcher::RunTask() {
 
     // Index 0 starts Xiaozhi; the applications follow in registration order.
     std::vector<MenuItem> items;
-    items.push_back({"小智 AI", "联网 AI 语音助手，启动后按 RESET 回到这里"});
+    items.push_back({"小智 AI", "联网 AI 语音助手，启动后按 RESET 回到这里",
+                     LAUNCHER_ICON_HEADSET, launcher_ui::kColorAccent});
     std::vector<std::unique_ptr<LauncherApp>> apps;
     for (const auto& factory : LauncherAppRegistry()) {
         std::unique_ptr<LauncherApp> app = factory();
         if (app->IsAvailable()) {
-            items.push_back({app->name(), app->description()});
+            items.push_back({app->name(), app->description(), app->icon(), app->accent()});
             apps.push_back(std::move(app));
         }
     }

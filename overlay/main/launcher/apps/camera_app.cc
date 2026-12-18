@@ -36,6 +36,8 @@ constexpr size_t kMaxFrameBytes = 320 * 240 * 2;
 class CameraApp : public LauncherApp {
 public:
     const char* name() const override { return "相机"; }
+    const char* icon() const override { return LAUNCHER_ICON_CAMERA; }
+    uint32_t accent() const override { return launcher_ui::kNeonGreen; }
     const char* description() const override { return "实时取景、定格，可切换镜像、灰度、负片"; }
 
     bool IsAvailable() override { return Board::GetInstance().GetCamera() != nullptr; }
@@ -51,9 +53,9 @@ protected:
         lv_obj_t* bar = CreatePanel(content_, 0, view_height_ + 4, content_width_, kBarHeight,
                                     kColorBackground, 0);
         freeze_button_ =
-            CreateButton(bar, "定格", kButtonFreeze, 6, 4, 80, kBarHeight - 8, kColorSurfaceActive);
+            CreateButton(bar, "定格", kButtonFreeze, 6, 4, 80, kBarHeight - 8, kColorAccent);
         filter_button_ =
-            CreateButton(bar, "", kButtonFilter, 94, 4, 120, kBarHeight - 8, kColorSurfaceActive);
+            CreateButton(bar, "", kButtonFilter, 94, 4, 120, kBarHeight - 8, kColorAccent);
         UpdateFilterButton();
         fps_label_ = CreateLabel(bar, "", &launcher_font_14, kColorTextDim);
         lv_obj_set_pos(fps_label_, 222, 0);
@@ -89,7 +91,7 @@ protected:
             frozen_ = !frozen_;
             launcher_ui::SetButtonText(freeze_button_, frozen_ ? "继续" : "定格");
             launcher_ui::SetButtonColor(freeze_button_, frozen_ ? launcher_ui::kColorDanger
-                                                                : launcher_ui::kColorSurfaceActive);
+                                                                : launcher_ui::kColorAccent);
         } else {
             filter_ = (filter_ + 1) % kFilterCount;
             UpdateFilterButton();

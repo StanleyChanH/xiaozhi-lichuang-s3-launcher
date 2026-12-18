@@ -90,6 +90,8 @@ uint32_t BarColor(int bar) {
 class SpectrumApp : public LauncherApp {
 public:
     const char* name() const override { return "频谱分析"; }
+    const char* icon() const override { return LAUNCHER_ICON_BARS; }
+    uint32_t accent() const override { return launcher_ui::kNeonSky; }
     const char* description() const override { return "麦克风实时频谱、峰值频率和声级"; }
 
 protected:
@@ -113,6 +115,8 @@ protected:
                                                          bar / static_cast<float>(kBarCount));
             bar_bins_[bar] = static_cast<int>(frequency / bin_hz);
         }
+        CreateCard(content_, chart_left_ - 4, kChartTop - 4, chart_width_ + 8, chart_height_ + 8,
+                   10);
         const int slot = chart_width_ / kBarCount;
         for (int bar = 0; bar < kBarCount; bar++) {
             lv_obj_t* object =

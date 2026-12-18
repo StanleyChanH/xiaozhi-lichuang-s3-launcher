@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <memory>
 #include <vector>
 
@@ -37,7 +38,9 @@ struct Readout {
 // towards the low side and a shake indicator.
 class ImuApp : public LauncherApp {
 public:
-    const char* name() const override { return "姿态传感器"; }
+    const char* name() const override { return "IMU 姿态"; }
+    const char* icon() const override { return LAUNCHER_ICON_COMPASS; }
+    uint32_t accent() const override { return launcher_ui::kNeonBlue; }
     const char* description() const override { return "QMI8658 加速度、角速度、倾角和水平滚球"; }
 
     bool IsAvailable() override { return Board::GetInstance().GetI2cBusHandle() != nullptr; }
@@ -69,18 +72,23 @@ protected:
         gyro_y_ = AddReadout("Y", y + 22);
         gyro_z_ = AddReadout("Z", y + 44);
 
-        pitch_ = AddValue(12, content_height_ - 36);
-        roll_ = AddValue(112, content_height_ - 36);
-        temperature_ = AddValue(212, content_height_ - 36);
+        pitch_ = AddValue(12, content_height_ - 44);
+        roll_ = AddValue(112, content_height_ - 44);
+        temperature_ = AddValue(212, content_height_ - 44);
 
         const int level_x = content_width_ - kLevelSize - 12;
         const int level_y = 6;
         lv_obj_t* level = CreatePanel(content_, level_x, level_y, kLevelSize, kLevelSize,
                                       kColorSurface, kLevelSize / 2);
-        lv_obj_set_style_border_width(level, 3, 0);
-        lv_obj_set_style_border_color(level, lv_color_hex(kColorTextDim), 0);
-        CreatePanel(level, 20, kLevelSize / 2 - 1, kLevelSize - 40, 2, kColorSurfaceActive, 0);
-        CreatePanel(level, kLevelSize / 2 - 1, 20, 2, kLevelSize - 40, kColorSurfaceActive, 0);
+        lv_obj_set_style_bg_opa(level, kCardOpacity, 0);
+        SetOutline(level, kColorAccent, 0xB3, 2);
+        // Cross hairs in a half-lit accent.
+        for (lv_obj_t* line : {CreatePanel(level, 20, kLevelSize / 2 - 1, kLevelSize - 40, 2,
+                                           kColorAccent, 0),
+                               CreatePanel(level, kLevelSize / 2 - 1, 20, 2, kLevelSize - 40,
+                                           kColorAccent, 0)}) {
+            lv_obj_set_style_bg_opa(line, 0x59, 0);
+        }
         ball_ = CreatePanel(level, (kLevelSize - kBallSize) / 2, (kLevelSize - kBallSize) / 2,
                             kBallSize, kBallSize, kColorAccent, kBallSize / 2);
         lv_obj_t* caption = CreateLabel(content_, "水平滚球", &launcher_font_14, kColorTextDim);

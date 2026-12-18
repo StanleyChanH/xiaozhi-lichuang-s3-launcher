@@ -3,7 +3,10 @@
 
 Each font covers ASCII plus every non-ASCII character found in a string literal under
 main/launcher, so rerun this after adding or changing launcher UI text. launcher_font_32
-is used for numeric readouts only and gets ASCII alone.
+is used for numeric readouts only and gets ASCII alone. The icon glyphs listed in ICONS
+(FontAwesome, the same file LVGL takes its own symbols from) go into the 14 and 20 pixel
+fonts, so that an icon and its text can share one label; launcher_font_48 carries them
+alone, for the large icons.
 
     python scripts/launcher/gen_fonts.py
 
@@ -21,13 +24,34 @@ LAUNCHER = ROOT / "main" / "launcher"
 FONT_DIR = LAUNCHER / "fonts"
 # The font LVGL builds its own CJK glyphs from (SIL Open Font License). It arrives with
 # the lvgl managed component, i.e. after the first `idf.py reconfigure`.
-SOURCE_FONT = (
-    ROOT / "managed_components" / "lvgl__lvgl" / "scripts" / "built_in_font"
-    / "SourceHanSansSC-Normal.otf"
-)
+BUILT_IN_FONTS = ROOT / "managed_components" / "lvgl__lvgl" / "scripts" / "built_in_font"
+SOURCE_FONT = BUILT_IN_FONTS / "SourceHanSansSC-Normal.otf"
+ICON_FONT = BUILT_IN_FONTS / "FontAwesome5-Solid+Brands+Regular.woff"
 # name -> pixel size
-FONTS = {"launcher_font_14": 14, "launcher_font_20": 20, "launcher_font_32": 32}
+FONTS = {"launcher_font_14": 14, "launcher_font_20": 20, "launcher_font_32": 32, "launcher_font_48": 48}
 ASCII_ONLY = {"launcher_font_32"}
+# FontAwesome code points, see LAUNCHER_ICON_* in main/launcher/launcher_ui.h.
+ICONS = {
+    "headset": 0xF025,
+    "robot": 0xF544,
+    "chip": 0xF2DB,
+    "memory": 0xF538,
+    "brush": 0xF1FC,
+    "sun": 0xF185,
+    "camera": 0xF030,
+    "microphone": 0xF130,
+    "bars": 0xF012,
+    "music": 0xF001,
+    "compass": 0xF14E,
+    "sdcard": 0xF7C2,
+    "wifi": 0xF1EB,
+    "bolt": 0xF0E7,
+    "battery": 0xF241,
+    "back": 0xF104,
+    "play": 0xF04B,
+    "circle": 0xF111,
+    "info": 0xF05A,
+}
 
 
 def lv_font_conv_command() -> list:
@@ -56,21 +80,23 @@ def collect_symbols() -> str:
     return "".join(sorted(symbols))
 
 
+def codepoints(values) -> str:
+    return ",".join(f"0x{value:04X}" for value in values)
+
+
 def generate(name: str, size: int, symbols: str) -> None:
     # Code points rather than raw characters: CJK text on a command line is mangled by
     # some Windows shells.
     ranges = ["0x20-0x7E"] + [f"0x{ord(char):04X}" for char in symbols]
-    command = lv_font_conv_command() + [
-        "--font", str(SOURCE_FONT),
-        "--bpp", "4",
-        "--size", str(size),
-        "--format", "lvgl",
-        "--no-compress",
-        "--lv-include", "lvgl.h",
-        "-o", str(FONT_DIR / f"{name}.c"),
-        "--lv-font-name", name,
-        "-r", ",".join(ranges if name not in ASCII_ONLY else ranges[:1]),
-    ]
+    command = lv_font_conv_command() + ["--bpp", "4", "--size", str(size), "--format", "lvgl",
+                                        "--no-compress", "--lv-include", "lvgl.h"]
+    if name == "launcher_font_48":
+        command += ["--font", str(ICON_FONT), "-r", codepoints(ICONS.values())]
+    else:
+        command += ["--font", str(SOURCE_FONT), "-r", ",".join(ranges if name not in ASCII_ONLY else ranges[:1])]
+        if name not in ASCII_ONLY:
+            command += ["--font", str(ICON_FONT), "-r", codepoints(ICONS.values())]
+    command += ["-o", str(FONT_DIR / f"{name}.c"), "--lv-font-name", name]
     subprocess.run(command, check=True)
     target = FONT_DIR / f"{name}.c"
     header = (
@@ -82,13 +108,13 @@ def generate(name: str, size: int, symbols: str) -> None:
 
 
 def main() -> None:
-    if not SOURCE_FONT.exists():
-        sys.exit(f"Font {SOURCE_FONT} not found; run the build once to fetch managed components")
+    if not SOURCE_FONT.exists() or not ICON_FONT.exists():
+        sys.exit("Fonts not found; run the build once to fetch managed components")
     symbols = collect_symbols()
     FONT_DIR.mkdir(exist_ok=True)
     for name, size in FONTS.items():
         generate(name, size, symbols)
-    print(f"{len(symbols)} non-ASCII characters covered")
+    print(f"{len(symbols)} non-ASCII characters covered, {len(ICONS)} icon glyphs")
 
 
 if __name__ == "__main__":

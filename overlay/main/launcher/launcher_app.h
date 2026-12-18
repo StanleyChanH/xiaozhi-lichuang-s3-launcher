@@ -10,6 +10,7 @@
 #include <lvgl.h>
 
 #include "launcher.h"
+#include "launcher_ui.h"
 
 #if CONFIG_LAUNCHER_ENABLE
 
@@ -22,6 +23,9 @@ public:
     virtual const char* description() const = 0;
     // Applications whose hardware is missing are not listed.
     virtual bool IsAvailable() { return true; }
+    // FontAwesome glyph (LAUNCHER_ICON_*) and neon colour of the menu tile.
+    virtual const char* icon() const { return ""; }
+    virtual uint32_t accent() const { return launcher_ui::kColorAccent; }
 
     // Builds the screen, dispatches input until RequestExit() is called, then tears it down.
     void Run(QueueHandle_t queue);
