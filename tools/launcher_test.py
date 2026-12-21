@@ -41,7 +41,7 @@ END_RE = re.compile(rb"SNAPSHOT-END(?: ([0-9A-Fa-f]+))?\r?\n")
 EXTRA_KEYS = {
     2: [("r", 1.0)],                 # system information: refresh
     3: [("12+34*2=", 0.8)],          # toolbox: calculator 12+34x2=80
-    4: [(" ", 1.5)],                 # backlight: next test pattern
+    4: [("r", 1.2)],                 # weather: refresh
     5: [("f", 1.0), (" ", 1.0)],     # camera: next filter, freeze
     6: [(" ", 12.0)],                # recorder: record 5 s, then playback
     8: [("]", 0.5), ("]", 0.5), ("m", 2.0)],  # tone: two notes up, next mode

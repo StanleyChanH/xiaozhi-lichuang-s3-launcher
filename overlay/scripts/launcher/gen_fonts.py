@@ -28,7 +28,8 @@ BUILT_IN_FONTS = ROOT / "managed_components" / "lvgl__lvgl" / "scripts" / "built
 SOURCE_FONT = BUILT_IN_FONTS / "SourceHanSansSC-Normal.otf"
 ICON_FONT = BUILT_IN_FONTS / "FontAwesome5-Solid+Brands+Regular.woff"
 # name -> pixel size
-FONTS = {"launcher_font_14": 14, "launcher_font_20": 20, "launcher_font_32": 32, "launcher_font_48": 48}
+FONTS = {"launcher_font_12": 12, "launcher_font_14": 14, "launcher_font_20": 20, "launcher_font_32": 32,
+         "launcher_font_48": 48}
 ASCII_ONLY = {"launcher_font_32"}
 # FontAwesome code points, see LAUNCHER_ICON_* in main/launcher/launcher_ui.h.
 ICONS = {
@@ -41,6 +42,26 @@ ICONS = {
     "stopwatch": 0xF2F2,
     "hourglass": 0xF254,
     "sun": 0xF185,
+    "moon": 0xF186,
+    "cloud": 0xF0C2,
+    "cloud_sun": 0xF6C4,
+    "cloud_moon": 0xF6C3,
+    "cloud_rain": 0xF73D,
+    "cloud_showers_heavy": 0xF740,
+    "cloud_sun_rain": 0xF743,
+    "snowflake": 0xF2DC,
+    "smog": 0xF75F,
+    "wind": 0xF72E,
+    "tint": 0xF043,
+    "tachometer": 0xF3FD,
+    "eye": 0xF06E,
+    "water": 0xF773,
+    "fire": 0xF06D,
+    "sync_alt": 0xF2F1,
+    "location": 0xF3C5,
+    "leaf": 0xF06C,
+    "arrow_up": 0xF062,
+    "arrow_down": 0xF063,
     "camera": 0xF030,
     "microphone": 0xF130,
     "bars": 0xF012,
@@ -96,7 +117,10 @@ def generate(name: str, size: int, symbols: str) -> None:
     if name == "launcher_font_48":
         command += ["--font", str(ICON_FONT), "-r", codepoints(ICONS.values())]
     else:
-        command += ["--font", str(SOURCE_FONT), "-r", ",".join(ranges if name not in ASCII_ONLY else ranges[:1])]
+        if name in ASCII_ONLY:
+            # The large numeric readouts also carry the degree sign of the temperatures.
+            ranges = ranges[:1] + ["0x00B0"]
+        command += ["--font", str(SOURCE_FONT), "-r", ",".join(ranges)]
         if name not in ASCII_ONLY:
             command += ["--font", str(ICON_FONT), "-r", codepoints(ICONS.values())]
     command += ["-o", str(FONT_DIR / f"{name}.c"), "--lv-font-name", name]

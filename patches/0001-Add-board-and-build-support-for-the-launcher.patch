@@ -1,4 +1,4 @@
-From 5eb3468dbc5704994df66660726e0809c1866ba7 Mon Sep 17 00:00:00 2001
+From ec261b8ae7498fcfa76a446e7ea5a41fd36bb86d Mon Sep 17 00:00:00 2001
 From: StanleyChanH <34874348+StanleyChanH@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 11:20:59 +0800
 Subject: [PATCH 1/2] Add board and build support for the launcher
@@ -16,18 +16,18 @@ The build of the board gets long file names with UTF-8 encoding in FatFs,
 which the TF card demo of the launcher needs. They go into sdkconfig_append
 of the board: the two are choice symbols, and Kconfig cannot select those.
 ---
- main/CMakeLists.txt                           |  10 ++
+ main/CMakeLists.txt                           |  12 ++
  main/Kconfig.projbuild                        |  17 +++
  main/boards/common/board.h                    |  15 +++
  main/boards/lckfb/szpi-esp32s3/config.json    |   4 +-
  .../lckfb/szpi-esp32s3/lichuang_dev_board.cc  | 113 ++++++++++++++++++
- 5 files changed, 158 insertions(+), 1 deletion(-)
+ 5 files changed, 160 insertions(+), 1 deletion(-)
 
 diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
-index 45204d6..e0674d3 100644
+index 45204d6..7e6b789 100644
 --- a/main/CMakeLists.txt
 +++ b/main/CMakeLists.txt
-@@ -1166,6 +1166,15 @@ if(CONFIG_IDF_TARGET_ESP32S3)
+@@ -1166,6 +1166,17 @@ if(CONFIG_IDF_TARGET_ESP32S3)
      list(APPEND SOURCES "boards/common/esp32_camera.cc")
  endif()
  
@@ -37,13 +37,15 @@ index 45204d6..e0674d3 100644
 +         "launcher/fonts/*.c" "launcher/images/*.c")
 +    list(APPEND SOURCES ${LAUNCHER_SOURCES})
 +    list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
-+    set(LAUNCHER_REQUIRES esp_driver_sdmmc sdmmc)
 +endif()
++# Outside the guard: the component requirements are resolved in a CMake pass where the
++# sdkconfig options, CONFIG_LAUNCHER_ENABLE included, are not defined yet.
++set(LAUNCHER_REQUIRES esp_driver_sdmmc sdmmc esp_http_client esp_wifi nvs_flash esp_partition)
 +
  set(MAIN_PRIV_REQUIRES_EXTRA "")
  if(CONFIG_XIAOZHI_NETWORK_ETHERNET AND CONFIG_XIAOZHI_ETH_PHY_IP101)
      list(APPEND MAIN_PRIV_REQUIRES_EXTRA espressif__ip101)
-@@ -1227,6 +1236,7 @@ idf_component_register(SRCS ${SOURCES}
+@@ -1227,6 +1238,7 @@ idf_component_register(SRCS ${SOURCES}
                          fatfs
                          xiaozhi-fonts
                          ${MAIN_PRIV_REQUIRES_EXTRA}

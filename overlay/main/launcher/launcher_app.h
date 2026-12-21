@@ -57,7 +57,7 @@ private:
 enum LauncherAppOrder : int {
     kOrderSystemInfo = 1,
     kOrderToolbox = 2,
-    kOrderBacklight = 3,
+    kOrderWeather = 3,
     kOrderCamera = 4,
     kOrderRecorder = 5,
     kOrderSpectrum = 6,
