@@ -56,6 +56,10 @@ constexpr int kBarBaseY = 170;
 constexpr int kStatusY = 194;
 constexpr int kStatusIconY = 196;
 constexpr int kRefreshWidth = 104;
+// While the screen stays open, the city and the forecast are fetched again this often: the
+// public IP (and with it the place) can change when the phone providing the hotspot
+// moves or switches networks.
+constexpr int64_t kAutoRefreshUs = 10 * 60 * 1000 * 1000;
 
 // The name of the common CJK font in the assets partition (the one Xiaozhi uses for its
 // own text); only consulted for characters the launcher fonts do not have, i.e. place
@@ -111,8 +115,13 @@ protected:
         WeatherJob& job = WeatherJob::GetInstance();
         // OnTick() runs without the LVGL mutex, unlike the event callbacks; the screen
         // objects it touches take it first.
+        if (!refresh_requested_ && !job.Running() && has_data_ &&
+            esp_timer_get_time() - auto_refresh_us_ > kAutoRefreshUs) {
+            refresh_requested_ = true;
+        }
         if (refresh_requested_ && !job.Running()) {
             refresh_requested_ = false;
+            auto_refresh_us_ = esp_timer_get_time();
             launcher_ui::LvglLock lock;
             BeginFetch(job);
         }
@@ -544,6 +553,7 @@ private:
     bool refresh_requested_ = false;
     bool fetching_ = false;
     int64_t status_us_ = 0;
+    int64_t auto_refresh_us_ = 0;
 
     lv_font_t* fallback_font_ = nullptr;
     lv_font_t place_font_ = {};

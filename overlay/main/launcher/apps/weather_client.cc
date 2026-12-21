@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -33,11 +34,18 @@
 
 namespace {
 
-// The services, none of which needs an API key. BigDataCloud turns the public IP into a
-// place name (in Chinese); Open-Meteo serves the forecast and the air quality for the
-// coordinates, in the location's own time zone.
-constexpr const char* kGeocodeUrl =
-    "https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=zh";
+// The services, none of which needs an API key. The public IP is looked up in three
+// databases at once and the coordinates two of them agree on win: a single database can
+// be off by a whole city (mobile networks hand out addresses that sit between two
+// cities), and each database names places a little differently.
+constexpr const char* kPlaceUrls[] = {
+    "https://ipwho.is/?lang=zh-CN&fields=success,city,region,country,latitude,longitude",
+    "https://free.freeipapi.com/api/v1/json",
+    "https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=zh",
+};
+// Two databases agree when their coordinates are closer than this, in kilometres: city
+// centres are a few kilometres apart, cities a whole city apart are tens of kilometres.
+constexpr double kAgreeKm = 40.0;
 constexpr const char* kForecastUrl =
     "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f"
     "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,"
@@ -195,36 +203,157 @@ bool HttpGet(const char* url, HttpBody& body, int& status, std::string& reason,
 // ---------------------------------------------------------------------------------------
 // Parsing
 
-bool ParsePlace(const std::string& json, WeatherData& out, std::string& reason) {
-    cJSON* root = cJSON_ParseWithLength(json.data(), json.size());
-    if (root == nullptr) {
-        reason = "位置数据格式错误";
-        return false;
-    }
+struct PlaceCandidate {
+    std::string city;
+    std::string region;
     double latitude = 0.0;
     double longitude = 0.0;
-    const bool has_position = JsonNumber(root, "latitude", latitude) &&
-                              JsonNumber(root, "longitude", longitude);
-    const char* city = JsonString(root, "city");
-    const char* subdivision = JsonString(root, "principalSubdivision");
-    const char* country = JsonString(root, "countryName");
-    if (city != nullptr && city[0] != '\0') {
-        out.place = city;
-    } else if (subdivision != nullptr && subdivision[0] != '\0') {
-        out.place = subdivision;
-    } else if (country != nullptr && country[0] != '\0') {
-        out.place = country;
+    bool valid = false;
+};
+
+// First non-empty string among several keys: the three databases use different names for
+// the same field ("city" / "cityName", "region" / "regionName" / "principalSubdivision").
+const char* FirstString(cJSON* root, std::initializer_list<const char*> keys) {
+    for (const char* key : keys) {
+        const char* value = JsonString(root, key);
+        if (value != nullptr && value[0] != '\0') {
+            return value;
+        }
     }
-    if (subdivision != nullptr && subdivision[0] != '\0' && out.place != subdivision) {
-        out.region = subdivision;
+    return nullptr;
+}
+
+bool FirstNumber(cJSON* root, std::initializer_list<const char*> keys, double& value) {
+    for (const char* key : keys) {
+        if (JsonNumber(root, key, value)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool HasNonAscii(const std::string& text) {
+    for (unsigned char c : text) {
+        if (c >= 0x80) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// One database's answer. Returns false when it carries no usable city and position.
+PlaceCandidate ParsePlace(const std::string& json) {
+    PlaceCandidate place;
+    cJSON* root = cJSON_ParseWithLength(json.data(), json.size());
+    if (root == nullptr) {
+        return place;
+    }
+    cJSON* success = cJSON_GetObjectItemCaseSensitive(root, "success");
+    const bool failed = cJSON_IsBool(success) && !cJSON_IsTrue(success);
+    double latitude = 0.0;
+    double longitude = 0.0;
+    const char* city = FirstString(root, {"city", "cityName"});
+    const char* region = FirstString(root, {"region", "regionName", "principalSubdivision"});
+    const bool has_position = FirstNumber(root, {"latitude"}, latitude) &&
+                              FirstNumber(root, {"longitude"}, longitude);
+    if (!failed && has_position && latitude >= -90.0 && latitude <= 90.0 && longitude >= -180.0 &&
+        longitude <= 180.0 && city != nullptr) {
+        place.city = city;
+        place.region = region != nullptr ? region : "";
+        place.latitude = latitude;
+        place.longitude = longitude;
+        place.valid = true;
     }
     cJSON_Delete(root);
-    if (!has_position || out.place.empty()) {
-        reason = "无法确定所在位置";
+    return place;
+}
+
+double DistanceKm(const PlaceCandidate& a, const PlaceCandidate& b) {
+    constexpr double kDegreesToKm = 111.32;
+    const double mean_latitude = (a.latitude + b.latitude) * 0.5 * 3.14159265 / 180.0;
+    const double dx = (a.longitude - b.longitude) * kDegreesToKm * std::cos(mean_latitude);
+    const double dy = (a.latitude - b.latitude) * kDegreesToKm;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+// Asks all databases in turn and returns the place two of them agree on. A single answer
+// is used as it is; if no two agree, the two closest are averaged (the odd one out is
+// dropped).
+bool LocatePlace(WeatherData& out, int& status, std::string& reason,
+                 const std::atomic<bool>* cancel) {
+    PlaceCandidate found[3];
+    int count = 0;
+    std::string last_reason;
+    for (const char* url : kPlaceUrls) {
+        if (Cancelled(cancel)) {
+            return false;
+        }
+        HttpBody body;
+        int http_status = 0;
+        std::string why;
+        if (!HttpGet(url, body, http_status, why, cancel)) {
+            if (Cancelled(cancel)) {
+                return false;
+            }
+            ESP_LOGW(TAG, "Location service %s failed: %s", url, why.c_str());
+            last_reason = why;
+            continue;
+        }
+        const PlaceCandidate place = ParsePlace(body.text);
+        if (!place.valid) {
+            ESP_LOGW(TAG, "Location service %s returned no place", url);
+            last_reason = "无位置";
+            continue;
+        }
+        ESP_LOGI(TAG, "Location candidate '%s' (%.3f, %.3f) from %s", place.city.c_str(),
+                 place.latitude, place.longitude, url);
+        found[count++] = place;
+        // Two answers close to each other settle it; no need to ask the rest.
+        if (count == 2 && DistanceKm(found[0], found[1]) <= kAgreeKm) {
+            break;
+        }
+    }
+    if (count == 0) {
+        reason = last_reason.empty() ? "无位置" : last_reason;
+        status = 0;
         return false;
     }
-    out.latitude = static_cast<float>(latitude);
-    out.longitude = static_cast<float>(longitude);
+    PlaceCandidate chosen = found[0];
+    if (count >= 2) {
+        // The pair with the smallest distance between them wins; the third, if any, is
+        // only used when it agrees with one of them too.
+        int best_a = 0;
+        int best_b = 1;
+        double best_distance = DistanceKm(found[0], found[1]);
+        for (int a = 0; a < count; a++) {
+            for (int b = a + 1; b < count; b++) {
+                const double distance = DistanceKm(found[a], found[b]);
+                if (distance < best_distance) {
+                    best_distance = distance;
+                    best_a = a;
+                    best_b = b;
+                }
+            }
+        }
+        chosen = found[best_a];
+        const PlaceCandidate& other = found[best_b];
+        chosen.latitude = (chosen.latitude + other.latitude) * 0.5;
+        chosen.longitude = (chosen.longitude + other.longitude) * 0.5;
+        // Prefer a Chinese name among the agreeing answers; they are shown on the screen.
+        if (!HasNonAscii(chosen.city) && HasNonAscii(other.city)) {
+            chosen.city = other.city;
+        }
+        if (!HasNonAscii(chosen.region) && HasNonAscii(other.region)) {
+            chosen.region = other.region;
+        }
+        ESP_LOGI(TAG, "Location agreed on '%s' (%.3f, %.3f); answers were %.0f km apart at most",
+                 chosen.city.c_str(), chosen.latitude, chosen.longitude, best_distance);
+    }
+    out.place = chosen.city;
+    out.region = chosen.region;
+    out.latitude = static_cast<float>(chosen.latitude);
+    out.longitude = static_cast<float>(chosen.longitude);
+    status = 200;
     return true;
 }
 
@@ -603,7 +732,7 @@ WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage,
         ESP_LOGW(TAG, "SNTP did not answer, using the forecast's own time");
     }
 
-    announce("正在获取天气...");
+    announce("正在定位...");
     // On the heap: the struct with the 5 days and 24 hours is about a kilobyte, more than
     // the frame budget of this project allows on the stack.
     auto fresh = std::make_unique<WeatherData>();
@@ -611,7 +740,7 @@ WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage,
     std::string reason;
     char url[480];  // the forecast URL is ~460 characters
 
-    if (!HttpGet(kGeocodeUrl, body, result.http_status, reason, cancel)) {
+    if (!LocatePlace(*fresh, result.http_status, reason, cancel)) {
         if (Cancelled(cancel)) {
             return cancelled_result();
         }
@@ -619,13 +748,10 @@ WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage,
         result.detail = "位置服务: " + reason;
         return result;
     }
-    if (!ParsePlace(body.text, *fresh, reason)) {
-        result.error = WeatherError::kParse;
-        result.detail = reason;
-        return result;
-    }
     ESP_LOGI(TAG, "Location '%s' (%.3f, %.3f)", fresh->place.c_str(), fresh->latitude,
              fresh->longitude);
+
+    announce("正在获取天气...");
 
     snprintf(url, sizeof(url), kForecastUrl, fresh->latitude, fresh->longitude);
     body = HttpBody();
