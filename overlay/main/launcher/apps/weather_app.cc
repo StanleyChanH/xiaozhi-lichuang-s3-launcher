@@ -108,10 +108,25 @@ protected:
     }
 
     void OnTick() override {
-        if (refresh_requested_ && !fetching_) {
-            fetching_ = true;
+        WeatherJob& job = WeatherJob::GetInstance();
+        // OnTick() runs without the LVGL mutex, unlike the event callbacks; the screen
+        // objects it touches take it first.
+        if (refresh_requested_ && !job.Running()) {
             refresh_requested_ = false;
-            Fetch();
+            launcher_ui::LvglLock lock;
+            BeginFetch(job);
+        }
+        std::string stage;
+        if (job.TakeStage(stage)) {
+            launcher_ui::LvglLock lock;
+            lv_label_set_text(current_desc_, stage.c_str());
+        }
+        WeatherData fresh;
+        WeatherResult result;
+        if (job.TakeResult(fresh, result)) {
+            launcher_ui::LvglLock lock;
+            FinishFetch(fresh, result);
+            return;
         }
         const int64_t now = esp_timer_get_time();
         if (now - status_us_ > 2 * 1000 * 1000) {
@@ -122,6 +137,15 @@ protected:
     }
 
     void OnStop() override {
+        // The worker owns the Wi-Fi driver while it runs: stop it and wait, so the menu or
+        // Xiaozhi starts only after the driver has been shut down again. OnStop() runs
+        // with the LVGL mutex held; the worker never touches LVGL, so waiting here is safe.
+        WeatherJob& job = WeatherJob::GetInstance();
+        job.Cancel();
+        job.WaitIdle();
+        WeatherData fresh;
+        WeatherResult result;
+        job.TakeResult(fresh, result);  // drop a result the screen is not going to show
         if (fallback_font_ != nullptr) {
             cbin_font_delete(fallback_font_);
             fallback_font_ = nullptr;
@@ -255,6 +279,8 @@ private:
         switch (result.error) {
             case WeatherError::kWifiNotConfigured:
                 return "未配置 Wi-Fi，请先进入小智配网";
+            case WeatherError::kCancelled:
+                return "已取消";
             case WeatherError::kWifiConnectFailed:
                 return "连不上 Wi-Fi，请检查热点后刷新";
             case WeatherError::kNetwork:
@@ -266,31 +292,29 @@ private:
         }
     }
 
-    void Fetch() {
-        {
-            launcher_ui::LvglLock lock;
-            launcher_ui::SetButtonText(refresh_button_, LAUNCHER_ICON_SYNC " 更新中");
-            lv_obj_set_style_text_color(current_desc_, lv_color_hex(launcher_ui::kColorTextDim), 0);
-            lv_label_set_text(current_desc_, has_data_ ? "正在更新天气..." : "正在获取天气...");
+    // LVGL mutex held.
+    void BeginFetch(WeatherJob& job) {
+        launcher_ui::SetButtonText(refresh_button_, LAUNCHER_ICON_SYNC " 更新中");
+        lv_obj_set_style_text_color(current_desc_, lv_color_hex(launcher_ui::kColorTextDim), 0);
+        lv_label_set_text(current_desc_, has_data_ ? "正在更新天气..." : "正在获取天气...");
+        fetching_ = true;
+        if (!job.Start()) {
+            fetching_ = false;
+            launcher_ui::SetButtonText(refresh_button_, LAUNCHER_ICON_SYNC " 刷新");
         }
-        WeatherData fresh;
-        const WeatherResult result = WeatherFetch(fresh, [this](const std::string& stage) {
-            launcher_ui::LvglLock lock;
-            lv_label_set_text(current_desc_, stage.c_str());
-        });
+    }
 
-        launcher_ui::LvglLock lock;
+    // LVGL mutex held.
+    void FinishFetch(WeatherData& fresh, const WeatherResult& result) {
         fetching_ = false;
         if (result.error == WeatherError::kNone) {
-            data_ = fresh;
+            data_ = std::move(fresh);
             has_data_ = true;
             g_last = data_;
             g_last_valid = true;
             RenderData();
-            char text[64];
-            snprintf(text, sizeof(text), "%s %.3f, %.3f", data_.place.c_str(), data_.latitude,
-                     data_.longitude);
-            ESP_LOGI(TAG, "Weather updated: %s, %d day(s), %d hour(s)", text, data_.day_count,
+            ESP_LOGI(TAG, "Weather updated: %s %.3f, %.3f, %d day(s), %d hour(s)",
+                     data_.place.c_str(), data_.latitude, data_.longitude, data_.day_count,
                      data_.hour_count);
         } else {
             ESP_LOGW(TAG, "Weather update failed: %s (%s)", ErrorText(result).c_str(),

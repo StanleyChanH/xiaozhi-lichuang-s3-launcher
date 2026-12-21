@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -10,8 +11,6 @@
 // Weather for the board's location, fetched from two free services that need no API key:
 // Open-Meteo (forecast, hourly outlook, air quality; the station model is picked from the
 // coordinates) and BigDataCloud (turns the coordinates into a place name in Chinese).
-// Everything here is called from the launcher task; the network calls block (a few
-// seconds), so the app shows a loading state first and calls WeatherFetch() from OnTick().
 struct WeatherNow {
     int64_t observed_at = 0;    // UTC seconds of the reading
     float temperature = 0.0f;  // degrees Celsius
@@ -62,6 +61,7 @@ struct WeatherData {
 
 enum class WeatherError : uint8_t {
     kNone,
+    kCancelled,          // the fetch was asked to stop
     kWifiNotConfigured,  // no network saved yet
     kWifiConnectFailed,
     kNetwork,  // DNS, timeout, TLS or HTTP status
@@ -80,9 +80,50 @@ struct WeatherResult {
 // say what is going on ("正在连接 Wi-Fi: xxx", "正在获取天气").
 using WeatherStageCallback = std::function<void(const std::string& stage)>;
 
-// Connects to a saved network and downloads the weather. Takes up to ~30 s on a bad
-// network. On success the board's clock is set from the forecast time if SNTP failed.
-WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage = nullptr);
+// Connects to a saved network and downloads the weather. Blocks the calling task for up to
+// ~30 s on a bad network; the screen runs it on the worker task of WeatherJob below.
+// `cancel` (optional) is polled at every wait, so a running fetch stops within about a
+// second when it turns true and returns WeatherError::kCancelled. On success the board's
+// clock is set from the forecast time if SNTP failed.
+WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage = nullptr,
+                           const std::atomic<bool>* cancel = nullptr);
+
+// Runs WeatherFetch on a task of its own so the launcher keeps responding to touch, the
+// BOOT button and the console while a request is in flight. One job runs at a time: the
+// screen starts it, polls TakeStage()/TakeResult() from its tick and calls Cancel() in
+// OnStop(). The worker never touches LVGL. While it runs it owns the Wi-Fi driver, so the
+// launcher waits for it to become idle before starting another app or Xiaozhi.
+class WeatherJob {
+public:
+    static WeatherJob& GetInstance();
+
+    // Begins a fetch; false when one is already running.
+    bool Start();
+    bool Running() const;
+
+    // Latest stage text announced since the last call, if any.
+    bool TakeStage(std::string& text);
+    // True once a finished fetch has been handed over; false while running or when none
+    // has finished since the last call.
+    bool TakeResult(WeatherData& data, WeatherResult& result);
+
+    // Asks the worker to stop at its next wait (never blocks).
+    void Cancel();
+    // Blocks until the worker has left WeatherFetch(), so the Wi-Fi driver is free again.
+    // Returns at once when nothing is running.
+    void WaitIdle();
+
+private:
+    WeatherJob();
+    ~WeatherJob();
+    WeatherJob(const WeatherJob&) = delete;
+    WeatherJob& operator=(const WeatherJob&) = delete;
+
+    struct Shared;
+    static void Task(void* arg);
+
+    Shared* shared_ = nullptr;
+};
 
 // Local wall-clock breakdown of an instant inside the location's time zone.
 struct LocalTime {

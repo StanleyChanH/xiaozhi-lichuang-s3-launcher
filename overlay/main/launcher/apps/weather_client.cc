@@ -20,8 +20,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <memory>
 #include <ctime>
+#include <memory>
+#include <mutex>
 #include <string>
 
 #include <ssid_manager.h>
@@ -50,10 +51,15 @@ constexpr const char* kAirQualityUrl =
     "&current=us_aqi&timezone=auto&timeformat=unixtime";
 
 constexpr int kMaxBodyBytes = 8192;
-constexpr int kHttpTimeoutMs = 6000;
+// Every blocking wait is kept short and repeated, so a cancelled fetch stops within about
+// a second. The HTTP client runs in async mode for the same reason: each perform() call
+// returns ESP_ERR_HTTP_EAGAIN when the transport has no data yet.
+constexpr int kHttpTimeoutMs = 1500;
 constexpr int kConnectTimeoutMs = 9000;
 constexpr int kMaxNetworksTried = 3;
 constexpr int kClockSyncTimeoutMs = 3500;
+constexpr int kPollSliceMs = 200;
+constexpr int kHttpPollDelayMs = 20;
 
 constexpr int kMaximumDays = 5;
 constexpr int kMaximumHours = 24;
@@ -110,9 +116,13 @@ esp_err_t OnHttpEvent(esp_http_client_event_t* event) {
     return ESP_OK;
 }
 
+bool Cancelled(const std::atomic<bool>* cancel) { return cancel != nullptr && *cancel; }
+
 // One GET attempt. Returns false with `reason` set on any failure; `status` is the HTTP
-// status code when the request reached the server.
-bool HttpGetOnce(const char* url, HttpBody& body, int& status, std::string& reason) {
+// status code when the request reached the server. With `cancel` set the transfer is
+// abandoned between polls and `cancelled` becomes true.
+bool HttpGetOnce(const char* url, HttpBody& body, int& status, std::string& reason,
+                 const std::atomic<bool>* cancel, bool& cancelled) {
     body = HttpBody();
     esp_http_client_config_t config = {};
     config.url = url;
@@ -124,14 +134,31 @@ bool HttpGetOnce(const char* url, HttpBody& body, int& status, std::string& reas
     config.event_handler = OnHttpEvent;
     config.user_data = &body;
     config.user_agent = "xiaozhi-launcher";
+    config.is_async = true;
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (client == nullptr) {
         reason = "无法创建 HTTP 客户端";
         return false;
     }
-    const esp_err_t err = esp_http_client_perform(client);
-    status = esp_http_client_get_status_code(client);
+    esp_err_t err = ESP_ERR_HTTP_EAGAIN;
+    for (;;) {
+        err = esp_http_client_perform(client);
+        if (err != ESP_ERR_HTTP_EAGAIN) {
+            break;
+        }
+        if (Cancelled(cancel)) {
+            cancelled = true;
+            reason = "已取消";
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(kHttpPollDelayMs));
+    }
+    status = err == ESP_OK ? esp_http_client_get_status_code(client)
+                           : esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
+    if (cancelled) {
+        return false;
+    }
     if (err != ESP_OK) {
         reason = esp_err_to_name(err);
         return false;
@@ -151,16 +178,18 @@ bool HttpGetOnce(const char* url, HttpBody& body, int& status, std::string& reas
 
 // The first TLS connection after joining a network is sometimes slow (DNS and the
 // handshake), so one transport failure is retried once; HTTP error codes are not.
-bool HttpGet(const char* url, HttpBody& body, int& status, std::string& reason) {
-    if (HttpGetOnce(url, body, status, reason)) {
+bool HttpGet(const char* url, HttpBody& body, int& status, std::string& reason,
+             const std::atomic<bool>* cancel = nullptr) {
+    bool cancelled = false;
+    if (HttpGetOnce(url, body, status, reason, cancel, cancelled)) {
         return true;
     }
-    if (status != 0) {
+    if (cancelled || status != 0 || Cancelled(cancel)) {
         return false;
     }
     ESP_LOGW(TAG, "Request failed (%s), retrying", reason.c_str());
     vTaskDelay(pdMS_TO_TICKS(400));
-    return HttpGetOnce(url, body, status, reason);
+    return HttpGetOnce(url, body, status, reason, cancel, cancelled);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -390,8 +419,10 @@ public:
         return true;
     }
 
-    // One attempt to join a network; true once it has an IP address.
-    bool Connect(const std::string& ssid, const std::string& password) {
+    // One attempt to join a network; true once it has an IP address. With `cancel` set
+    // the wait ends early (false, cancelled true) and the join is abandoned.
+    bool Connect(const std::string& ssid, const std::string& password,
+                 const std::atomic<bool>* cancel = nullptr, bool* cancelled = nullptr) {
         wifi_config_t config = {};
         const size_t ssid_length = std::min(ssid.size(), sizeof(config.sta.ssid) - 1);
         memcpy(config.sta.ssid, ssid.data(), ssid_length);
@@ -414,15 +445,30 @@ public:
         if (esp_wifi_connect() != ESP_OK) {
             return false;
         }
-        const EventBits_t bits =
-            xEventGroupWaitBits(context_.events, kConnectedBit | kFailedBit, pdFALSE, pdFALSE,
-                                pdMS_TO_TICKS(kConnectTimeoutMs));
+        const int64_t deadline = esp_timer_get_time() + int64_t(kConnectTimeoutMs) * 1000;
+        EventBits_t bits = 0;
+        for (;;) {
+            const int remaining_ms =
+                static_cast<int>(std::max<int64_t>(0, (deadline - esp_timer_get_time()) / 1000));
+            bits = xEventGroupWaitBits(context_.events, kConnectedBit | kFailedBit, pdFALSE,
+                                       pdFALSE, pdMS_TO_TICKS(std::min(remaining_ms, kPollSliceMs)));
+            if ((bits & (kConnectedBit | kFailedBit)) != 0 || remaining_ms == 0) {
+                break;
+            }
+            if (Cancelled(cancel)) {
+                if (cancelled != nullptr) {
+                    *cancelled = true;
+                }
+                ESP_LOGI(TAG, "Join abandoned");
+                break;
+            }
+        }
         if ((bits & kConnectedBit) != 0) {
             return true;
         }
-        if (bits & kFailedBit) {
+        if ((bits & kFailedBit) != 0) {
             ESP_LOGW(TAG, "Join failed: reason %d", context_.last_reason);
-        } else {
+        } else if (!Cancelled(cancel)) {
             ESP_LOGW(TAG, "Join timed out after %d ms", kConnectTimeoutMs);
         }
         esp_wifi_disconnect();
@@ -467,28 +513,54 @@ private:
     bool started_ = false;
 };
 
-bool SyncClock() {
+bool SyncClock(const std::atomic<bool>* cancel) {
     // Aliyun's NTP answers reliably from mainland China, where pool.ntp.org can be slow;
     // a failed sync is harmless, the forecast carries its own time.
     esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG("ntp.aliyun.com");
     if (esp_netif_sntp_init(&config) != ESP_OK) {
         return false;
     }
-    const bool synced = esp_netif_sntp_sync_wait(pdMS_TO_TICKS(kClockSyncTimeoutMs)) == ESP_OK;
+    bool synced = false;
+    const int64_t deadline = esp_timer_get_time() + int64_t(kClockSyncTimeoutMs) * 1000;
+    while (!Cancelled(cancel)) {
+        const int remaining_ms =
+            static_cast<int>(std::max<int64_t>(0, (deadline - esp_timer_get_time()) / 1000));
+        if (remaining_ms == 0) {
+            break;
+        }
+        const esp_err_t err =
+            esp_netif_sntp_sync_wait(pdMS_TO_TICKS(std::min(remaining_ms, kPollSliceMs)));
+        if (err == ESP_OK) {
+            synced = true;
+            break;
+        }
+        if (err != ESP_ERR_TIMEOUT) {
+            break;
+        }
+    }
     esp_netif_sntp_deinit();
     return synced;
 }
 
 }  // namespace
 
-WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage) {
+WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage,
+                           const std::atomic<bool>* cancel) {
     WeatherResult result;
+    auto cancelled_result = [&result]() {
+        result.error = WeatherError::kCancelled;
+        result.detail = "已取消";
+        return result;
+    };
     auto announce = [&stage](const std::string& text) {
         if (stage) {
             stage(text);
         }
         vTaskDelay(pdMS_TO_TICKS(80));  // lets the screen show the stage before a blocking call
     };
+    if (Cancelled(cancel)) {
+        return cancelled_result();
+    }
 
     if (SsidManager::GetInstance().GetSsidList().empty()) {
         result.error = WeatherError::kWifiNotConfigured;
@@ -508,7 +580,11 @@ WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage)
     for (int i = 0; i < kMaxNetworksTried && i < static_cast<int>(networks.size()) && !connected;
          i++) {
         announce("正在连接 Wi-Fi: " + networks[i].ssid + "...");
-        connected = session.Connect(networks[i].ssid, networks[i].password);
+        bool abandoned = false;
+        connected = session.Connect(networks[i].ssid, networks[i].password, cancel, &abandoned);
+        if (abandoned) {
+            return cancelled_result();
+        }
         if (!connected) {
             ESP_LOGW(TAG, "Network '%s' did not answer", networks[i].ssid.c_str());
         }
@@ -519,7 +595,10 @@ WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage)
         return result;
     }
 
-    const bool clock_synced = SyncClock();
+    const bool clock_synced = SyncClock(cancel);
+    if (Cancelled(cancel)) {
+        return cancelled_result();
+    }
     if (!clock_synced) {
         ESP_LOGW(TAG, "SNTP did not answer, using the forecast's own time");
     }
@@ -532,7 +611,10 @@ WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage)
     std::string reason;
     char url[480];  // the forecast URL is ~460 characters
 
-    if (!HttpGet(kGeocodeUrl, body, result.http_status, reason)) {
+    if (!HttpGet(kGeocodeUrl, body, result.http_status, reason, cancel)) {
+        if (Cancelled(cancel)) {
+            return cancelled_result();
+        }
         result.error = WeatherError::kNetwork;
         result.detail = "位置服务: " + reason;
         return result;
@@ -547,7 +629,10 @@ WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage)
 
     snprintf(url, sizeof(url), kForecastUrl, fresh->latitude, fresh->longitude);
     body = HttpBody();
-    if (!HttpGet(url, body, result.http_status, reason)) {
+    if (!HttpGet(url, body, result.http_status, reason, cancel)) {
+        if (Cancelled(cancel)) {
+            return cancelled_result();
+        }
         result.error = WeatherError::kNetwork;
         result.detail = "天气预报: " + reason;
         return result;
@@ -566,8 +651,13 @@ WeatherResult WeatherFetch(WeatherData& data, const WeatherStageCallback& stage)
 
     snprintf(url, sizeof(url), kAirQualityUrl, fresh->latitude, fresh->longitude);
     body = HttpBody();
-    if (HttpGet(url, body, result.http_status, reason) && ParseAirQuality(body.text, *fresh)) {
+    if (Cancelled(cancel)) {
+        return cancelled_result();
+    }
+    if (HttpGet(url, body, result.http_status, reason, cancel) && ParseAirQuality(body.text, *fresh)) {
         ESP_LOGI(TAG, "Air quality index %d", fresh->aqi);
+    } else if (Cancelled(cancel)) {
+        return cancelled_result();
     } else {
         // Not worth failing the whole screen for.
         ESP_LOGW(TAG, "Air quality not available: %s", reason.c_str());
@@ -816,6 +906,122 @@ uint32_t WeatherAqiColor(int aqi) {
         return launcher_ui::kColorViolet;
     }
     return 0xC2410C;
+}
+
+// ---------------------------------------------------------------------------------------
+// WeatherJob: the fetch on its own task
+
+struct WeatherJob::Shared {
+    std::mutex mutex;
+    std::atomic<bool> running{false};
+    std::atomic<bool> cancel{false};
+    EventGroupHandle_t idle = nullptr;  // set while no worker is running
+    std::string stage;
+    bool has_stage = false;
+    bool has_result = false;
+    WeatherData data;
+    WeatherResult result;
+    TaskHandle_t worker = nullptr;
+};
+
+void WeatherJob::Task(void* arg) {
+    auto* shared = static_cast<Shared*>(arg);
+    vTaskDelay(pdMS_TO_TICKS(1));
+    WeatherData data;
+    WeatherResult result = WeatherFetch(data, [shared](const std::string& text) {
+        std::lock_guard<std::mutex> lock(shared->mutex);
+        shared->stage = text;
+        shared->has_stage = true;
+    }, &shared->cancel);
+    {
+        std::lock_guard<std::mutex> lock(shared->mutex);
+        shared->data = std::move(data);
+        shared->result = std::move(result);
+        shared->has_result = true;
+    }
+    shared->worker = nullptr;
+    shared->running = false;
+    xEventGroupSetBits(shared->idle, BIT0);
+    vTaskDelete(nullptr);
+}
+
+WeatherJob& WeatherJob::GetInstance() {
+    static WeatherJob job;
+    return job;
+}
+
+WeatherJob::WeatherJob() {
+    shared_ = new Shared();
+    shared_->idle = xEventGroupCreate();
+    xEventGroupSetBits(shared_->idle, BIT0);
+}
+
+WeatherJob::~WeatherJob() {
+    Cancel();
+    WaitIdle();
+    if (shared_->idle != nullptr) {
+        vEventGroupDelete(shared_->idle);
+        shared_->idle = nullptr;
+    }
+    delete shared_;
+    shared_ = nullptr;
+}
+
+bool WeatherJob::Start() {
+    if (shared_ == nullptr || shared_->running.exchange(true)) {
+        return false;
+    }
+    shared_->cancel = false;
+    {
+        std::lock_guard<std::mutex> lock(shared_->mutex);
+        shared_->has_stage = false;
+        shared_->has_result = false;
+    }
+    xEventGroupClearBits(shared_->idle, BIT0);
+    // WeatherFetch is deep (TLS): 10 KB keeps it off the launcher task's stack.
+    if (xTaskCreate(Task, "weather", 10240, shared_, 4, &shared_->worker) != pdPASS) {
+        shared_->running = false;
+        xEventGroupSetBits(shared_->idle, BIT0);
+        ESP_LOGE(TAG, "Failed to start the weather task");
+        return false;
+    }
+    return true;
+}
+
+bool WeatherJob::Running() const { return shared_ != nullptr && shared_->running; }
+
+bool WeatherJob::TakeStage(std::string& text) {
+    std::lock_guard<std::mutex> lock(shared_->mutex);
+    if (!shared_->has_stage) {
+        return false;
+    }
+    text = shared_->stage;
+    shared_->has_stage = false;
+    return true;
+}
+
+bool WeatherJob::TakeResult(WeatherData& data, WeatherResult& result) {
+    std::lock_guard<std::mutex> lock(shared_->mutex);
+    if (!shared_->has_result) {
+        return false;
+    }
+    data = std::move(shared_->data);
+    result = std::move(shared_->result);
+    shared_->has_result = false;
+    shared_->data = WeatherData();
+    return true;
+}
+
+void WeatherJob::Cancel() {
+    if (shared_ != nullptr) {
+        shared_->cancel = true;
+    }
+}
+
+void WeatherJob::WaitIdle() {
+    if (shared_ != nullptr && shared_->idle != nullptr) {
+        xEventGroupWaitBits(shared_->idle, BIT0, pdFALSE, pdTRUE, portMAX_DELAY);
+    }
 }
 
 #endif  // CONFIG_LAUNCHER_ENABLE
